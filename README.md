@@ -1,5 +1,39 @@
 # RAG Ops Guard
 
+## Proposed product direction: Incident Intelligence
+
+The next product milestone is an evidence-based incident investigation platform for APIs, microservices and enterprise integrations. The specifications below are **proposed requirements**, not a claim that the current runtime implements them. The existing conversational RAG implementation remains documented below.
+
+### Specification reading order
+
+1. [PRODUCT](docs/specs/incident-intelligence/PRODUCT.md) — value proposition and user workflow.
+2. [DOMAIN](docs/specs/incident-intelligence/DOMAIN.md) — entities, state machines, persistence and API semantics.
+3. [EVIDENCE_CONTRACT](docs/specs/incident-intelligence/EVIDENCE_CONTRACT.md) — source formats, provenance, admission and grounding.
+4. [INVESTIGATION_PROTOCOL](docs/specs/incident-intelligence/INVESTIGATION_PROTOCOL.md) — bounded agent and deterministic controls.
+5. [EXECUTION_ARCHITECTURE](docs/specs/incident-intelligence/EXECUTION_ARCHITECTURE.md) — asyncio, workers, durable dispatch, cancellation, resource limits and benchmarks.
+6. [MVP_SCOPE](docs/specs/incident-intelligence/MVP_SCOPE.md) — migration/reuse and vertical delivery units.
+7. [ACCEPTANCE_CRITERIA](docs/specs/incident-intelligence/ACCEPTANCE_CRITERIA.md) — deterministic, model, physical and product gates.
+
+### Decisions proposed for approval
+
+- Initial use case: software integration incidents, not security incident response.
+- Imported logs, traces, metrics and change events, plus local Markdown/TXT knowledge; not live monitoring.
+- Self-hosted and read-only; no automated remediation. One canonical investigator with durable case/run state.
+- No mandatory dependencies on SENTEX, PocketTrace or Basset Hunt; no new infrastructure without a requirement or measurement.
+- Test counts, thresholds, budgets, UI and API shapes are proposed engineering contracts, not measured capabilities.
+- Revalidate the baseline branch and commit at implementation start.
+
+### OpenSpec starting point
+
+See [OPEN_SPEC_PROPOSAL.md](OPEN_SPEC_PROPOSAL.md) for the complete revision 2 prompt:
+
+```text
+/opsx-propose incident-intelligence-product-foundation
+```
+
+The first change covers II-0 only: review the specification, select and verify the baseline, test execution/dispatch semantics and record architecture decisions. Subsequent changes follow the vertical units in MVP_SCOPE. The concurrent execution requirements and performance targets still require implementation and physical verification.
+
+
 Local-first conversational ReAct agent with optional document RAG.
 
 The product is **not** an Ops-specific router. It is one conversational agent that can answer directly or choose document tools when the request depends on an ingested corpus.
