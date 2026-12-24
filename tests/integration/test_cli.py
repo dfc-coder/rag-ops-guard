@@ -35,7 +35,7 @@ def test_cli_executes_task_without_knowledge() -> None:
     thread.start()
     try:
         env = {k: v for k, v in os.environ.items() if not k.startswith("RAG_OPS_")}
-        env["RAG_OPS_LLM_BASE_URL"] = f"http://127.0.0.1:{server.server_port}/v1"
+        env["RAG_OPS_LOCAL_LLM_BASE_URL"] = f"http://127.0.0.1:{server.server_port}/v1"
         result = subprocess.run(
             [sys.executable, "-m", "rag_ops_guard.cli", "run", "--json", "check health"],
             env=env,

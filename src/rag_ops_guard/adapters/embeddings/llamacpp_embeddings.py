@@ -12,11 +12,14 @@ class LlamaCppEmbeddingAdapter:
         model: str,
         dimension: int = 1024,
         timeout_seconds: float = 60.0,
+        *,
+        api_key: str | None = None,
     ) -> None:
         self._dimension = dimension
         self._url = f"{base_url.rstrip('/')}/embeddings"
         self._model = model
         self._timeout = timeout_seconds
+        self._headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
         if not texts:
@@ -24,6 +27,7 @@ class LlamaCppEmbeddingAdapter:
         response = httpx.post(
             self._url,
             json={"model": self._model, "input": texts},
+            headers=self._headers,
             timeout=self._timeout,
             trust_env=False,
         )

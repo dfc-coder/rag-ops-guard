@@ -29,6 +29,8 @@ class LlamaCppRerankerAdapter:
         timeout_seconds: float = 30.0,
         instruction: str = _DEFAULT_INSTRUCTION,
         batch_size: int = _DEFAULT_BATCH_SIZE,
+        *,
+        api_key: str | None = None,
     ) -> None:
         if batch_size < 1:
             raise ValueError("reranker batch_size must be at least 1")
@@ -41,6 +43,7 @@ class LlamaCppRerankerAdapter:
         )
         self._model = model
         self._timeout_seconds = timeout_seconds
+        self._headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self._instruction = instruction
         self._batch_size = batch_size
 
@@ -65,6 +68,7 @@ class LlamaCppRerankerAdapter:
                 "documents": [self._document(document) for document in documents],
                 "top_n": len(documents),
             },
+            headers=self._headers,
             timeout=self._timeout_seconds,
             trust_env=False,
         )

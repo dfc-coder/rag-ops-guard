@@ -1,10 +1,10 @@
-"""OpenAI-compatible local model adapter, without an orchestration framework."""
+"""OpenAI-compatible local or cloud model adapter, without an orchestration framework."""
 
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 
@@ -16,11 +16,12 @@ class OpenAIToolCallingAdapter:
     base_url: str
     model: str
     timeout_seconds: float = 60.0
-    temperature: float = 0.7
+    temperature: float | None = 0.7
     max_completion_tokens: int = 1024
     api_key: str | None = field(default=None, repr=False)
     client: httpx.Client | None = None
     tools: tuple[Tool, ...] = ()
+    token_limit_parameter: Literal["max_tokens", "max_completion_tokens"] = "max_tokens"
 
     def bind_tools(self, tools: list[Tool]) -> OpenAIToolCallingAdapter:
         return replace(self, tools=tuple(tools))
@@ -29,9 +30,10 @@ class OpenAIToolCallingAdapter:
         payload: dict[str, Any] = {
             "model": self.model,
             "messages": [_message(message) for message in messages],
-            "temperature": self.temperature,
-            "max_tokens": self.max_completion_tokens,
+            self.token_limit_parameter: self.max_completion_tokens,
         }
+        if self.temperature is not None:
+            payload["temperature"] = self.temperature
         if self.tools:
             payload["tools"] = [
                 {

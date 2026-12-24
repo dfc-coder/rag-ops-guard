@@ -31,7 +31,7 @@ def build_knowledge(settings: Settings, context: QueryContext | None = None) -> 
     from rag_ops_guard.adapters.aws.s3_store import S3ObjectStore
     from rag_ops_guard.adapters.aws.s3_vectors import S3VectorsStore
     from rag_ops_guard.adapters.embeddings.llamacpp_embeddings import LlamaCppEmbeddingAdapter
-    from rag_ops_guard.adapters.llm.tokenizer import LlamaCppTokenCounter
+    from rag_ops_guard.adapters.llm.tokenizer import LlamaCppTokenCounter, estimate_tokens
     from rag_ops_guard.adapters.reranking.llamacpp_reranker import LlamaCppRerankerAdapter
     from rag_ops_guard.domain.models import QueryContext
     from rag_ops_guard.ingestion.chunker import MarkdownChunker
@@ -56,17 +56,24 @@ def build_knowledge(settings: Settings, context: QueryContext | None = None) -> 
         settings.aws_region,
         key_layout=keys,
     )
+    if not settings.embedding_base_url or not settings.reranker_base_url:
+        raise ValueError("missing knowledge endpoints")
     embeddings = LlamaCppEmbeddingAdapter(
         settings.embedding_base_url,
         settings.embedding_model,
         settings.embedding_dimension,
+        api_key=settings.embedding_api_key.get_secret_value()
+        if settings.embedding_api_key
+        else None,
     )
     ingestion = IngestionService(
         objects,
         vectors,
         embeddings,
         MarkdownChunker(
-            LlamaCppTokenCounter(settings.llm_base_url),
+            LlamaCppTokenCounter(settings.tokenizer_base_url)
+            if settings.tokenizer_base_url
+            else estimate_tokens,
             settings.chunk_tokens,
             settings.chunk_overlap,
         ),
@@ -77,7 +84,13 @@ def build_knowledge(settings: Settings, context: QueryContext | None = None) -> 
         vectors=vectors,
         objects=objects,
         resolver=EvidenceResolver(),
-        reranker=LlamaCppRerankerAdapter(settings.reranker_base_url, settings.reranker_model),
+        reranker=LlamaCppRerankerAdapter(
+            settings.reranker_base_url,
+            settings.reranker_model,
+            api_key=settings.reranker_api_key.get_secret_value()
+            if settings.reranker_api_key
+            else None,
+        ),
         candidate_k=settings.retrieval_top_k,
         context_k=settings.retrieval_context_k,
         min_relevance=settings.retrieval_min_relevance,
@@ -109,16 +122,35 @@ def build_agent(
     registered = list(tools or [])
     if settings.knowledge_enabled:
         registered.extend(build_knowledge(settings).tools)
-    provider = (
-        model
-        if model is not None
-        else OpenAIToolCallingAdapter(
-            base_url=settings.llm_base_url,
-            model=settings.llm_model,
-            timeout_seconds=settings.llm_timeout_seconds,
-            temperature=settings.llm_temperature,
-            max_completion_tokens=settings.llm_max_tokens,
-            api_key=settings.llm_api_key.get_secret_value() if settings.llm_api_key else None,
-        )
+    return Agent(
+        model if model is not None else _build_model(settings),
+        registered,
+        max_tool_calls=settings.max_tool_calls,
     )
-    return Agent(provider, registered, max_tool_calls=settings.max_tool_calls)
+
+
+def _build_model(settings: Settings) -> ToolCallingModel:
+    if settings.llm_provider == "cloud":
+        if not (
+            settings.cloud_llm_base_url and settings.cloud_llm_model and settings.cloud_llm_api_key
+        ):
+            raise ValueError("missing cloud model configuration")
+        return OpenAIToolCallingAdapter(
+            base_url=settings.cloud_llm_base_url,
+            model=settings.cloud_llm_model,
+            api_key=settings.cloud_llm_api_key.get_secret_value(),
+            timeout_seconds=settings.llm_timeout_seconds,
+            max_completion_tokens=settings.llm_max_tokens,
+            temperature=None,
+            token_limit_parameter="max_completion_tokens",
+        )
+    return OpenAIToolCallingAdapter(
+        base_url=settings.local_llm_base_url,
+        model=settings.local_llm_model,
+        api_key=settings.local_llm_api_key.get_secret_value()
+        if settings.local_llm_api_key
+        else None,
+        timeout_seconds=settings.llm_timeout_seconds,
+        temperature=settings.llm_temperature,
+        max_completion_tokens=settings.llm_max_tokens,
+    )

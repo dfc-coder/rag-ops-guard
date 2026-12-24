@@ -6,7 +6,7 @@ services:
       - -m
       - /models/${MODEL_FILE:?Set MODEL_FILE to the filename of an existing GGUF model}
       - --alias
-      - ${RAG_OPS_LLM_MODEL:-rag-ops-model}
+      - ${RAG_OPS_LOCAL_LLM_MODEL:-rag-ops-model}
       - --host
       - 0.0.0.0
       - --port
