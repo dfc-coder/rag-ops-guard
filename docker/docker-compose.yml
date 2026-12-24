@@ -1,0 +1,24 @@
+name: rag-ops-guard
+services:
+  model:
+    image: ghcr.io/ggml-org/llama.cpp:server-b9445@sha256:8dd148c53936b6e8b0e75309841e66eab13adc50b004a5e86ab1fec477c17d8e
+    command:
+      - -m
+      - /models/${MODEL_FILE:?Set MODEL_FILE to the filename of an existing GGUF model}
+      - --alias
+      - ${RAG_OPS_LOCAL_LLM_MODEL:-rag-ops-model}
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --ctx-size
+      - "${LLAMA_CTX_SIZE:-16384}"
+      - --threads
+      - "${LLAMA_THREADS:-8}"
+      - --jinja
+      - --chat-template-kwargs
+      - '{"enable_thinking":false}'
+    ports:
+      - "127.0.0.1:${LLAMA_GEN_HOST_PORT:-8080}:8080"
+    volumes:
+      - "${MODEL_DIR:-../.models}:/models:ro"

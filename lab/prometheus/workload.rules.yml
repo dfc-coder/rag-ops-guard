@@ -1,0 +1,67 @@
+# Example mapping for a lab whose scrape series already carry namespace/deployment labels.
+# Review metric names, labels, scrape completeness and CPU request coverage before use.
+groups:
+  - name: rag-ops-workload
+    interval: 30s
+    rules:
+      - record: rag_ops:http_requests:rate5m
+        expr: |
+          sum by (namespace, deployment) (
+            rate(http_requests_total{namespace!="",deployment!="",status=~"[1-5][0-9][0-9]"}[5m])
+          )
+          and on (namespace, deployment)
+          (
+            max by (namespace, deployment) (
+              time() - timestamp(http_requests_total{namespace!="",deployment!="",status=~"[1-5][0-9][0-9]"})
+            ) <= 90
+          )
+
+      - record: rag_ops:http_5xx:ratio5m
+        expr: |
+          (
+            sum by (namespace, deployment) (
+              rate(http_requests_total{namespace!="",deployment!="",status=~"5[0-9][0-9]"}[5m])
+            )
+            or on (namespace, deployment)
+            (0 * rag_ops:http_requests:rate5m)
+          )
+          / on (namespace, deployment) rag_ops:http_requests:rate5m
+
+      - record: rag_ops:http_latency_seconds:p95_5m
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (namespace, deployment, le) (
+              rate(http_request_duration_seconds_bucket{namespace!="",deployment!=""}[5m])
+            )
+          )
+          and on (namespace, deployment)
+          (
+            max by (namespace, deployment) (
+              time() - timestamp(http_request_duration_seconds_bucket{namespace!="",deployment!=""})
+            ) <= 90
+          )
+
+      - record: rag_ops:cpu_to_requests:ratio5m
+        expr: |
+          (
+            sum by (namespace, deployment) (
+              rate(container_cpu_usage_seconds_total{namespace!="",deployment!="",container!="",container!="POD"}[5m])
+            )
+            / on (namespace, deployment)
+            sum by (namespace, deployment) (
+              kube_pod_container_resource_requests{namespace!="",deployment!="",container!="",container!="POD",resource="cpu",unit="core"}
+            )
+          )
+          and on (namespace, deployment)
+          (
+            max by (namespace, deployment) (
+              time() - timestamp(container_cpu_usage_seconds_total{namespace!="",deployment!="",container!="",container!="POD"})
+            ) <= 90
+          )
+          and on (namespace, deployment)
+          (
+            max by (namespace, deployment) (
+              time() - timestamp(kube_pod_container_resource_requests{namespace!="",deployment!="",container!="",container!="POD",resource="cpu",unit="core"})
+            ) <= 90
+          )
