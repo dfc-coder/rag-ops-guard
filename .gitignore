@@ -7,13 +7,9 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.hypothesis/
 .coverage
-coverage.xml
 htmlcov/
-.local/
 .models/
-artifacts/*
-!artifacts/.gitkeep
-node_modules/
-infra/cdk/cdk.out/
+.local/
 .DS_Store

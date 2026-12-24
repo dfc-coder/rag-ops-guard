@@ -1,166 +1,93 @@
+"""Deterministic validation and execution of explicitly registered tools."""
+
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass
 from typing import Any
 
-from rag_ops_guard.agent.context import bind_query_context
-from rag_ops_guard.domain.models import QueryContext
 from rag_ops_guard.ports.interfaces import Tool, ToolCall, ToolResult
 
-logger = logging.getLogger(__name__)
 
-
-@dataclass(frozen=True)
-class VerificationResult:
-    ok: bool
-    reason: str | None = None
-    retryable: bool = False
-
-
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ToolExecution:
     call: ToolCall
     result: ToolResult
-    verification: VerificationResult
-
-
-class ToolVerifier:
-    """Deterministically validate tool calls and tool results."""
-
-    def verify_call(self, call: ToolCall, tool: Tool | None) -> VerificationResult:
-        if tool is None:
-            return VerificationResult(ok=False, reason="unknown_tool", retryable=True)
-        try:
-            schema = tool.schema()
-        except Exception:
-            logger.exception("tool schema resolution failed tool=%s", call.name)
-            return VerificationResult(ok=False, reason="tool_schema_error", retryable=False)
-        return _verify_arguments(call.arguments, schema)
-
-    def verify_result(self, result: ToolResult) -> VerificationResult:
-        if result.ok:
-            return VerificationResult(ok=True)
-        return VerificationResult(
-            ok=False,
-            reason=result.reason or "tool_failed",
-            retryable=True,
-        )
 
 
 class ToolRuntime:
-    """Execute injected tools behind deterministic validation and context binding."""
-
-    def __init__(
-        self,
-        tools: list[Tool],
-        verifier: ToolVerifier | None = None,
-    ) -> None:
+    def __init__(self, tools: list[Tool]) -> None:
         self._tools = {tool.name: tool for tool in tools}
-        self._verifier = verifier or ToolVerifier()
+        if len(self._tools) != len(tools):
+            raise ValueError("duplicate tool names")
+        self._schemas = {tool.name: tool.schema() for tool in tools}
+        for schema in self._schemas.values():
+            _check_schema(schema)
 
-    def execute(self, call: ToolCall, context: QueryContext) -> ToolExecution:
+    def execute(self, call: ToolCall) -> ToolExecution:
         tool = self._tools.get(call.name)
-        verification = self._verifier.verify_call(call, tool)
-        if not verification.ok:
-            return ToolExecution(
-                call=call,
-                result=ToolResult(
-                    ok=False,
-                    payload={"tool": call.name, "arguments": call.arguments},
-                    reason=verification.reason,
-                ),
-                verification=verification,
-            )
-
-        assert tool is not None
+        if tool is None:
+            return _failure(call, "unknown_tool")
+        reason = _validate(call.arguments, self._schemas[call.name])
+        if reason:
+            return _failure(call, reason)
         try:
-            with bind_query_context(context):
-                result = tool.invoke(call.arguments)
+            result = tool.invoke(call.arguments)
+            if not isinstance(result, ToolResult):
+                return _failure(call, "invalid_tool_result")
+            # Reject non-JSON values before they are admitted as observations.
+            result.model_dump_json()
+            return ToolExecution(call, result)
         except Exception:
-            logger.exception("tool execution failed tool=%s", call.name)
-            result = ToolResult(
-                ok=False,
-                payload={"tool": call.name},
-                reason="tool_exception",
-            )
-
-        return ToolExecution(
-            call=call,
-            result=result,
-            verification=self._verifier.verify_result(result),
-        )
+            return _failure(call, "tool_exception")
 
 
-def _verify_arguments(
-    arguments: dict[str, Any],
-    schema: dict[str, Any],
-) -> VerificationResult:
-    schema_type = schema.get("type")
-    if schema_type is not None and schema_type != "object":
-        return VerificationResult(
-            ok=False,
-            reason="unsupported_tool_schema",
-            retryable=False,
-        )
+def _failure(call: ToolCall, reason: str) -> ToolExecution:
+    return ToolExecution(call, ToolResult(ok=False, reason=reason))
 
+
+_TYPES: dict[str, type[Any] | tuple[type[Any], ...]] = {
+    "string": str,
+    "integer": int,
+    "number": (int, float),
+    "boolean": bool,
+    "array": list,
+    "object": dict,
+    "null": type(None),
+}
+
+
+def _check_schema(schema: dict[str, Any]) -> None:
+    # The current tool contract intentionally supports flat JSON objects only.
+    if schema.get("type") != "object" or schema.get("additionalProperties") is not False:
+        raise ValueError("tools require a closed object schema")
+    properties = schema.get("properties")
     required = schema.get("required", [])
-    if isinstance(required, list):
-        missing = [name for name in required if name not in arguments]
-        if missing:
-            return VerificationResult(
-                ok=False,
-                reason=f"missing_required_argument:{','.join(map(str, missing))}",
-                retryable=True,
-            )
-
-    properties = schema.get("properties", {})
-    if not isinstance(properties, dict):
-        properties = {}
-
-    if schema.get("additionalProperties") is False:
-        unknown = sorted(set(arguments) - set(properties))
-        if unknown:
-            return VerificationResult(
-                ok=False,
-                reason=f"unknown_argument:{','.join(unknown)}",
-                retryable=True,
-            )
-
-    for name, value in arguments.items():
-        definition = properties.get(name)
-        if not isinstance(definition, dict):
-            continue
-        expected = definition.get("type")
-        if isinstance(expected, list):
-            valid = any(_matches_json_type(value, item) for item in expected)
-        else:
-            valid = _matches_json_type(value, expected)
-        if not valid:
-            return VerificationResult(
-                ok=False,
-                reason=f"invalid_argument_type:{name}",
-                retryable=True,
-            )
-
-    return VerificationResult(ok=True)
+    if not isinstance(properties, dict) or not isinstance(required, list):
+        raise ValueError("invalid tool schema")
+    if any(not isinstance(k, str) or k not in properties for k in required):
+        raise ValueError("invalid required argument")
+    for definition in properties.values():
+        if (
+            not isinstance(definition, dict)
+            or not isinstance(definition.get("type"), str)
+            or definition["type"] not in _TYPES
+            or set(definition) - {"type", "description"}
+        ):
+            raise ValueError("unsupported tool argument schema")
 
 
-def _matches_json_type(value: Any, expected: Any) -> bool:
-    if expected is None:
-        return True
-    if expected == "string":
-        return isinstance(value, str)
-    if expected == "integer":
-        return isinstance(value, int) and not isinstance(value, bool)
-    if expected == "number":
-        return isinstance(value, (int, float)) and not isinstance(value, bool)
-    if expected == "boolean":
-        return isinstance(value, bool)
-    if expected == "array":
-        return isinstance(value, list)
-    if expected == "object":
-        return isinstance(value, dict)
-    if expected == "null":
-        return value is None
-    return True
+def _validate(arguments: dict[str, Any], schema: dict[str, Any]) -> str | None:
+    if not isinstance(arguments, dict):
+        return "invalid_arguments"
+    properties = schema["properties"]
+    if set(schema.get("required", [])) - arguments.keys():
+        return "missing_required_argument"
+    if arguments.keys() - properties.keys():
+        return "unknown_argument"
+    for key, value in arguments.items():
+        expected = properties[key]["type"]
+        if not isinstance(value, _TYPES[expected]) or (
+            expected in {"integer", "number"} and isinstance(value, bool)
+        ):
+            return "invalid_argument_type"
+    return None

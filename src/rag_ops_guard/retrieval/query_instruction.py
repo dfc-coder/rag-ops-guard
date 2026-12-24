@@ -1,5 +1,5 @@
 QUERY_INSTRUCTION = (
-    "Instruct: Given an integration operations question, retrieve authoritative runbooks, "
+    "Instruct: Given an operational question, retrieve authoritative runbooks, "
     "API documentation, incident reports, postmortems, SLAs, and architecture notes that "
     "provide evidence for the answer.\n\nQuery: {question}"
 )

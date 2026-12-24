@@ -1,16 +1,8 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
-from time import sleep
-from typing import TypeVar
 
-from langchain_openai import OpenAIEmbeddings
-from openai import APIConnectionError
-from pydantic import SecretStr
-
-T = TypeVar("T")
-_TRANSIENT_RETRY_DELAYS_SECONDS = (0.10, 0.25)
+import httpx
 
 
 class LlamaCppEmbeddingAdapter:
@@ -22,37 +14,32 @@ class LlamaCppEmbeddingAdapter:
         timeout_seconds: float = 60.0,
     ) -> None:
         self._dimension = dimension
-        self._client = OpenAIEmbeddings(
-            base_url=base_url,
-            api_key=SecretStr("local"),
-            model=model,
-            timeout=timeout_seconds,
-            max_retries=0,
-            check_embedding_ctx_length=False,
-        )
+        self._url = f"{base_url.rstrip('/')}/embeddings"
+        self._model = model
+        self._timeout = timeout_seconds
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        vectors = self._with_transient_connection_retry(lambda: self._client.embed_documents(texts))
-        return [self._normalize(vector) for vector in vectors]
+        if not texts:
+            return []
+        response = httpx.post(
+            self._url,
+            json={"model": self._model, "input": texts},
+            timeout=self._timeout,
+            trust_env=False,
+        )
+        response.raise_for_status()
+        data = sorted(response.json()["data"], key=lambda item: item["index"])
+        if [item["index"] for item in data] != list(range(len(texts))):
+            raise ValueError("embedding response indexes do not match input")
+        return [self._normalize(item["embedding"]) for item in data]
 
     def embed_query(self, text: str) -> list[float]:
-        vector = self._with_transient_connection_retry(lambda: self._client.embed_query(text))
-        return self._normalize(vector)
-
-    def _with_transient_connection_retry(self, operation: Callable[[], T]) -> T:
-        for delay in (*_TRANSIENT_RETRY_DELAYS_SECONDS, None):
-            try:
-                return operation()
-            except APIConnectionError:
-                if delay is None:
-                    raise
-                sleep(delay)
-        raise AssertionError("unreachable")
+        return self.embed_documents([text])[0]
 
     def _normalize(self, vector: list[float]) -> list[float]:
-        if len(vector) != self._dimension:
-            raise ValueError(f"expected {self._dimension} embedding dimensions, got {len(vector)}")
+        if len(vector) != self._dimension or not all(math.isfinite(v) for v in vector):
+            raise ValueError("invalid embedding dimensions or non-finite values")
         norm = math.sqrt(sum(value * value for value in vector))
-        if norm == 0:
-            raise ValueError("zero embedding cannot be normalized")
+        if not math.isfinite(norm) or norm == 0:
+            raise ValueError("invalid embedding norm")
         return [float(value / norm) for value in vector]

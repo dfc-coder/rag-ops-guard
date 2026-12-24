@@ -1,78 +1,159 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
-from rag_ops_guard.agent.context import current_query_context
+import pytest
+
+from rag_ops_guard.agent.core import Agent, TaskStatus
 from rag_ops_guard.agent.runtime import ToolRuntime
-from rag_ops_guard.domain.models import QueryContext
-from rag_ops_guard.ports.interfaces import ToolCall, ToolResult
+from rag_ops_guard.app import build_agent
+from rag_ops_guard.config import Settings
+from rag_ops_guard.ports.interfaces import ModelMessage, ModelTurn, Tool, ToolCall, ToolResult
 
 
-class ContextTool:
-    name = "context_tool"
-    description = "Return the request context visible during execution."
-
-    def __init__(self) -> None:
-        self.calls: list[dict[str, Any]] = []
-        self.contexts: list[QueryContext] = []
+@dataclass
+class Lookup:
+    name: str = "lookup"
+    description: str = "Read a test value"
+    count: int = 0
 
     def schema(self) -> dict[str, Any]:
         return {
             "type": "object",
-            "properties": {"value": {"type": "string"}},
-            "required": ["value"],
+            "properties": {"key": {"type": "string"}},
+            "required": ["key"],
             "additionalProperties": False,
         }
 
     def invoke(self, arguments: dict[str, Any]) -> ToolResult:
-        self.calls.append(dict(arguments))
-        self.contexts.append(current_query_context())
-        return ToolResult(ok=True, payload={"value": arguments["value"]})
+        self.count += 1
+        return ToolResult(ok=True, payload={"value": arguments["key"]})
 
 
-def test_runtime_rejects_missing_required_argument_before_invocation() -> None:
-    tool = ContextTool()
-    runtime = ToolRuntime([tool])
+class Model:
+    def __init__(self, turns: list[ModelTurn]) -> None:
+        self.turns = turns.copy()
+        self.messages: list[list[ModelMessage]] = []
+        self.bound: list[Tool] = []
 
-    execution = runtime.execute(
-        ToolCall(id="bad", name="context_tool", arguments={}),
-        QueryContext(),
+    def bind_tools(self, tools: list[Tool]) -> Model:
+        self.bound = tools
+        return self
+
+    def invoke(self, messages: list[ModelMessage]) -> ModelTurn:
+        self.messages.append(messages.copy())
+        return self.turns.pop(0)
+
+
+def test_agent_works_without_knowledge_or_tools() -> None:
+    model = Model([ModelTurn(content="done")])
+    result = build_agent(Settings(), model=model).run("a task")
+    assert result.status == TaskStatus.COMPLETED
+    assert result.answer == "done"
+    assert not result.observations
+    assert len(model.messages) == 1
+    assert not model.bound
+
+
+def test_react_returns_actual_observation_without_second_generation() -> None:
+    tool = Lookup()
+    model = Model(
+        [
+            ModelTurn(tool_calls=(ToolCall("1", "lookup", {"key": "abc"}),)),
+            ModelTurn(content="done"),
+        ]
     )
+    result = Agent(model, [tool]).run("read a value")
+    assert result.status == TaskStatus.COMPLETED
+    assert tool.count == 1
+    assert len(model.messages) == 2
+    assert result.observations[0].result.payload == {"value": "abc"}
+    assert model.messages[-1][-1].role == "tool"
 
-    assert execution.verification.ok is False
-    assert execution.verification.retryable is True
-    assert execution.result.reason == "missing_required_argument:value"
-    assert tool.calls == []
 
-
-def test_runtime_rejects_unknown_tool_deterministically() -> None:
-    runtime = ToolRuntime([])
-
-    execution = runtime.execute(
-        ToolCall(id="unknown", name="missing_tool", arguments={}),
-        QueryContext(),
+def test_two_unrelated_tools_can_be_chained() -> None:
+    a, b = Lookup("a"), Lookup("b")
+    model = Model(
+        [
+            ModelTurn(tool_calls=(ToolCall("1", "a", {"key": "x"}),)),
+            ModelTurn(tool_calls=(ToolCall("2", "b", {"key": "y"}),)),
+            ModelTurn(content="done"),
+        ]
     )
+    result = Agent(model, [a, b]).run("read two values")
+    assert result.status == TaskStatus.COMPLETED
+    assert [item.call.name for item in result.observations] == ["a", "b"]
 
-    assert execution.verification.ok is False
-    assert execution.verification.retryable is True
-    assert execution.result.reason == "unknown_tool"
+
+@pytest.mark.parametrize("arguments", [{}, {"key": True}, {"key": "a", "unexpected": 1}])
+def test_invalid_arguments_never_execute(arguments: dict[str, Any]) -> None:
+    tool = Lookup()
+    result = ToolRuntime([tool]).execute(ToolCall("1", "lookup", arguments))
+    assert not result.result.ok
+    assert tool.count == 0
 
 
-def test_runtime_binds_query_context_only_during_tool_execution() -> None:
-    tool = ContextTool()
-    runtime = ToolRuntime([tool])
-    context = QueryContext(system="payments", environment="production")
-
-    execution = runtime.execute(
-        ToolCall(
-            id="context",
-            name="context_tool",
-            arguments={"value": "ok"},
-        ),
-        context,
+def test_unknown_tool_is_reported_and_can_be_corrected_without_reflector() -> None:
+    tool = Lookup()
+    model = Model(
+        [
+            ModelTurn(tool_calls=(ToolCall("1", "unknown", {}),)),
+            ModelTurn(tool_calls=(ToolCall("2", "lookup", {"key": "x"}),)),
+            ModelTurn(content="done"),
+        ]
     )
+    result = Agent(model, [tool]).run("look up x")
+    assert result.status == TaskStatus.COMPLETED
+    assert result.observations[0].result.reason == "unknown_tool"
+    assert tool.count == 1
+    assert len(model.messages) == 3
 
-    assert execution.verification.ok is True
-    assert tool.calls == [{"value": "ok"}]
-    assert tool.contexts == [context]
-    assert current_query_context() == QueryContext()
+
+def test_budget_prevents_any_overflow_execution() -> None:
+    tool = Lookup()
+    model = Model(
+        [
+            ModelTurn(
+                tool_calls=(
+                    ToolCall("1", "lookup", {"key": "x"}),
+                    ToolCall("2", "lookup", {"key": "y"}),
+                )
+            )
+        ]
+    )
+    result = Agent(model, [tool], max_tool_calls=1).run("read values")
+    assert result.reason == "tool_budget_exceeded"
+    assert tool.count == 0
+
+
+def test_repeated_call_id_not_executed_twice() -> None:
+    tool = Lookup()
+    turn = ModelTurn(tool_calls=(ToolCall("1", "lookup", {"key": "x"}),))
+    result = Agent(Model([turn, turn]), [tool]).run("read a value")
+    assert result.reason == "duplicate_tool_call"
+    assert tool.count == 1
+
+
+def test_duplicate_tool_registration_is_rejected() -> None:
+    with pytest.raises(ValueError, match="duplicate"):
+        ToolRuntime([Lookup(), Lookup()])
+
+
+def test_incomplete_model_turn_does_not_execute_tools() -> None:
+    tool = Lookup()
+    model = Model(
+        [ModelTurn(tool_calls=(ToolCall("1", "lookup", {"key": "x"}),), finish_reason="length")]
+    )
+    result = Agent(model, [tool]).run("read a value")
+    assert result.status == TaskStatus.FAILED
+    assert tool.count == 0
+
+
+def test_tasks_do_not_share_history() -> None:
+    model = Model([ModelTurn(content="one"), ModelTurn(content="two")])
+    agent = Agent(model)
+    agent.run("first")
+    agent.run("second")
+    assert len(model.messages[1]) == 2
+    assert model.messages[1][-1].content == "second"

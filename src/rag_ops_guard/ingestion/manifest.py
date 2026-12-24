@@ -4,8 +4,8 @@ import hashlib
 import json
 
 from rag_ops_guard.domain.models import Manifest
+from rag_ops_guard.knowledge.keys import KeyLayout
 from rag_ops_guard.ports import ObjectStore
-from rag_ops_guard.tenancy import KeyLayout
 
 _DEFAULT_LAYOUT = KeyLayout("default")
 

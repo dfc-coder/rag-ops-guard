@@ -29,7 +29,7 @@ def _named_evidence(title: str, text: str, *, logical_id: str, distance: float =
 def _store_documents(objects: FakeObjectStore, items: list[Evidence]) -> None:
     for item in items:
         key = (
-            f"chunks/{item.chunk.logical_id}/{item.chunk.version}/"
+            f"t/default/chunks/{item.chunk.logical_id}/{item.chunk.version}/"
             f"chunk-{item.chunk.chunk_index:03d}.json"
         )
         objects.put_text(key, item.chunk.model_dump_json())
@@ -106,30 +106,6 @@ def test_hybrid_search_includes_lexical_document_missing_from_dense_results() ->
     assert result.supported is True
 
 
-def test_probe_mode_embeds_raw_query_without_operational_instruction() -> None:
-    class RecordingEmbeddings(FakeEmbeddingProvider):
-        def __init__(self) -> None:
-            super().__init__()
-            self.queries: list[str] = []
-
-        def embed_query(self, text: str) -> list[float]:
-            self.queries.append(text)
-            return super().embed_query(text)
-
-    embeddings = RecordingEmbeddings()
-    search = KnowledgeSearch(
-        embeddings=embeddings,
-        vectors=FakeVectorStore(),
-        objects=FakeObjectStore(),
-        resolver=EvidenceResolver(),
-        reranker=FakeReranker(),
-    )
-
-    search.search("¿Qué haces?", QueryContext(), query_mode="probe")
-
-    assert embeddings.queries == ["¿Qué haces?"]
-
-
 def test_knowledge_mode_keeps_operational_embedding_instruction() -> None:
     class RecordingEmbeddings(FakeEmbeddingProvider):
         def __init__(self) -> None:
@@ -149,7 +125,7 @@ def test_knowledge_mode_keeps_operational_embedding_instruction() -> None:
         reranker=FakeReranker(),
     )
 
-    search.search("¿Qué pasa con SendGrid?", QueryContext(), query_mode="knowledge")
+    search.search("¿Qué pasa con SendGrid?", QueryContext())
 
     assert "Instruct:" in embeddings.queries[0]
     assert "SendGrid" in embeddings.queries[0]
@@ -171,11 +147,13 @@ def test_hybrid_search_refresh_rebuilds_lexical_corpus() -> None:
     )
     assert search.search("SendGrid", QueryContext()).lexical == []
 
-    key = "chunks/sendgrid-failure/2.0/chunk-000.json"
+    key = "t/default/chunks/sendgrid-failure/2.0/chunk-000.json"
     objects.put_text(key, sendgrid.chunk.model_dump_json())
     search.refresh()
 
-    assert search.search("SendGrid", QueryContext()).lexical[0].chunk.logical_id == "sendgrid-failure"
+    assert (
+        search.search("SendGrid", QueryContext()).lexical[0].chunk.logical_id == "sendgrid-failure"
+    )
 
 
 def test_learned_grader_admits_cross_language_retry_policy() -> None:
@@ -212,47 +190,12 @@ def test_learned_grader_admits_cross_language_retry_policy() -> None:
         context_k=4,
     )
 
-    result = search.search(
-        "Cuantos reintentos permite Calypso?", QueryContext(), query_mode="probe"
-    )
+    result = search.search("Cuantos reintentos permite Calypso?", QueryContext())
 
     assert result.supported is True
     assert result.relevance == 0.94
     assert result.admitted[0].chunk.title == "Payment Retry Policy"
     assert "reintentos" in reranker.calls[0][0].casefold()
-
-
-def test_contextual_retrieval_reranks_with_standalone_and_literal_followup() -> None:
-    calypso = _named_evidence(
-        "Calypso Timeout Runbook",
-        "Production Calypso timeout handling and escalation guidance.",
-        logical_id="calypso-timeout-runbook",
-    )
-    objects = FakeObjectStore()
-    _store_documents(objects, [calypso])
-    reranker = FakeReranker(default_score=0.2, default_relevant=False)
-    search = KnowledgeSearch(
-        embeddings=FakeEmbeddingProvider(),
-        vectors=FakeVectorStore(evidence=[calypso]),
-        objects=objects,
-        resolver=EvidenceResolver(),
-        reranker=reranker,
-        candidate_k=5,
-        context_k=4,
-    )
-
-    standalone = "Cual es el timeout exacto de Calypso en produccion?"
-    followup = "Y si vuelve a fallar?"
-    result = search.search(
-        standalone,
-        QueryContext(),
-        query_mode="knowledge",
-        ranking_query=followup,
-    )
-
-    assert reranker.calls[0][0] == f"{standalone}\n{followup}"
-    assert result.supported is False
-    assert result.relevance == 0.2
 
 
 def test_named_target_guard_rejects_unknown_target_after_domain_scoring() -> None:
@@ -276,7 +219,6 @@ def test_named_target_guard_rejects_unknown_target_after_domain_scoring() -> Non
     result = search.search(
         "How many retries are allowed for Oracle Fusion payments?",
         QueryContext(),
-        query_mode="probe",
     )
 
     assert result.domain_relevance == 0.99
@@ -328,7 +270,6 @@ def test_named_target_guard_filters_each_candidate_not_the_candidate_union() -> 
     result = search.search(
         "Cual es el timeout exacto de SAP en produccion?",
         QueryContext(),
-        query_mode="probe",
     )
 
     assert result.domain_relevance == 0.99
@@ -354,7 +295,7 @@ def test_named_target_guard_rejects_semantically_similar_candidate_after_domain_
         reranker=reranker,
     )
 
-    result = search.search("How do I replay a Kafka DLQ?", QueryContext(), query_mode="probe")
+    result = search.search("How do I replay a Kafka DLQ?", QueryContext())
 
     assert result.domain_relevance == 0.91
     assert result.grounded_relevance == 0.0
@@ -382,7 +323,7 @@ def test_generic_operation_acronym_does_not_block_known_target() -> None:
         reranker=reranker,
     )
 
-    result = search.search("How do I replay the payment DLQ?", QueryContext(), query_mode="probe")
+    result = search.search("How do I replay the payment DLQ?", QueryContext())
 
     assert result.supported is True
     assert reranker.calls

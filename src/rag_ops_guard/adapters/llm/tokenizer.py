@@ -13,6 +13,7 @@ class LlamaCppTokenCounter:
             self._url,
             json={"content": text, "add_special": False, "with_pieces": False},
             timeout=self._timeout,
+            trust_env=False,
         )
         response.raise_for_status()
         tokens = response.json().get("tokens")

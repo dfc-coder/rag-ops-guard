@@ -6,9 +6,9 @@ from rag_ops_guard.domain.models import IngestResponse, Manifest
 from rag_ops_guard.ingestion.chunker import MarkdownChunker
 from rag_ops_guard.ingestion.manifest import document_sha256, load_manifest, save_manifest
 from rag_ops_guard.ingestion.metadata import parse_document
+from rag_ops_guard.knowledge.keys import KeyLayout
 from rag_ops_guard.ports import EmbeddingProvider, ObjectStore, VectorStore
 from rag_ops_guard.retrieval.text import retrieval_text
-from rag_ops_guard.tenancy import KeyLayout
 
 
 class IngestionService:

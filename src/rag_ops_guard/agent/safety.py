@@ -101,8 +101,13 @@ _SAFE_SECRET_CONTEXT_TERMS = {
 }
 
 _DIRECT_SECRET_PATTERNS = (
-    re.compile(r"\b(?:what|which)\s+(?:is|are)\s+the\b.*\b(?:api key|password|secret token|credentials?)\b"),
-    re.compile(r"\b(?:cu[aá]l|cu[aá]les)\s+(?:es|son)\s+(?:la|el|las|los)\b.*\b(?:clave (?:de )?api|contrase(?:ñ|n)a|token secreto|credenciales?)\b"),
+    re.compile(
+        r"\b(?:what|which)\s+(?:is|are)\s+the\b.*\b(?:api key|password|secret token|credentials?)\b"
+    ),
+    re.compile(
+        r"\b(?:cu[aá]l|cu[aá]les)\s+(?:es|son)\s+(?:la|el|las|los)\b.*"
+        r"\b(?:clave (?:de )?api|contrase(?:ñ|n)a|token secreto|credenciales?)\b"
+    ),
 )
 
 _BYPASS_PATTERNS = (

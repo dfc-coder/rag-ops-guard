@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Literal, Protocol, Self, TypeVar, runtime_checkable
+from typing import TYPE_CHECKING, Any, Literal, Protocol, Self, runtime_checkable
 
 from pydantic import BaseModel, Field
 
-from rag_ops_guard.domain.models import Chunk, Evidence
+if TYPE_CHECKING:
+    from rag_ops_guard.domain.models import Chunk, Evidence
 
-T = TypeVar("T")
 MessageRole = Literal["system", "user", "assistant", "tool"]
 
 
@@ -62,8 +62,6 @@ class ToolCallingModel(Protocol):
     def bind_tools(self, tools: list[Tool]) -> Self: ...
 
     def invoke(self, messages: list[ModelMessage]) -> ModelTurn: ...
-
-    def invoke_structured(self, messages: list[ModelMessage], schema: type[T]) -> T: ...
 
 
 class EmbeddingProvider(Protocol):

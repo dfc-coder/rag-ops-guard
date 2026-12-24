@@ -1,40 +1,27 @@
 [project]
 name = "rag-ops-guard"
 version = "0.1.0b1"
-description = "Local-first conversational agent with optional grounded document RAG."
+description = "Lean task-oriented agent core with optional operational knowledge"
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
 dependencies = [
-  "argon2-cffi>=25.1,<26",
-  "aws-lambda-powertools>=3.20,<4",
-  "boto3>=1.43.0,<2",
-  "cryptography>=50,<51",
   "httpx>=0.28,<1",
-  "langchain-core>=1.0,<2",
-  "langchain-openai>=1.0,<2",
   "pydantic>=2.11,<3",
-  "pydantic-settings>=2.10,<3",
-  "PyYAML>=6.0,<7",
 ]
 
+[project.scripts]
+rag-ops = "rag_ops_guard.cli:main"
+
 [project.optional-dependencies]
-eval = [
-  "langsmith>=0.4,<1",
-  "openai>=2,<3",
-  # RAGAS 0.4.3 cannot import with modern langchain-community because VertexAI is
-  # imported unconditionally. Pin the minimal upstream fix by immutable commit
-  # until the fix is released on PyPI (upstream issue #2753 / PR #2837).
-  "ragas @ git+https://github.com/Incheonkirin/ragas-contrib.git@6afb5de66e129c7d502f6d20a4d86beba4cbdbd8",
-]
+knowledge = ["boto3>=1.43,<2", "PyYAML>=6.0,<7"]
 
 [dependency-groups]
 dev = [
-  "boto3-stubs[s3,s3vectors]>=1.43.31,<2",
+  "boto3-stubs[s3,s3vectors]>=1.43,<2",
   "hypothesis>=6.130,<7",
-  "mypy>=1.17,<2",
+  "mypy>=1.17,<3",
   "pip-audit>=2.9,<3",
-  "pytest>=9.0.3,<10",
-  "pytest-cov>=6.2,<8",
+  "pytest>=9,<10",
   "ruff>=0.12,<1",
   "types-PyYAML>=6.0,<7",
 ]
@@ -43,19 +30,6 @@ dev = [
 addopts = "-ra"
 pythonpath = [".", "src"]
 testpaths = ["tests"]
-markers = [
-  "integration: requires Floci",
-  "e2e: requires Floci and local llama.cpp servers",
-  "adversarial: adversarial behavior tests",
-]
-
-[tool.coverage.run]
-source = ["src/rag_ops_guard"]
-branch = true
-
-[tool.coverage.report]
-fail_under = 80
-show_missing = true
 
 [tool.ruff]
 target-version = "py313"
@@ -64,22 +38,11 @@ line-length = 100
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 
-[tool.ruff.lint.per-file-ignores]
-"scripts/gradio_ui.py" = ["I001"]
-"scripts/validate_prompt_cache.py" = ["I001"]
-
 [tool.mypy]
 python_version = "3.13"
 strict = true
 packages = ["rag_ops_guard"]
 mypy_path = "src"
-
-[[tool.mypy.overrides]]
-module = "rag_ops_guard.agent.conversation"
-disable_error_code = ["call-overload", "no-any-return"]
-
-[tool.hatch.metadata]
-allow-direct-references = true
 
 [build-system]
 requires = ["hatchling"]

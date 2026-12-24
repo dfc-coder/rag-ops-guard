@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from rag_ops_guard.agent.catalog import KnowledgeCatalog
 from rag_ops_guard.domain.models import DocumentStatus, DocumentType, QueryContext
-from rag_ops_guard.tenancy import KeyLayout
+from rag_ops_guard.knowledge.catalog import KnowledgeCatalog
+from rag_ops_guard.knowledge.keys import KeyLayout
 from tests.fixtures.builders import evidence, metadata
 from tests.fixtures.fakes import FakeObjectStore
 
@@ -51,10 +51,5 @@ def test_catalog_respects_context_and_renders_real_titles() -> None:
     for item in (evidence(meta=calypso_meta), evidence(meta=payments_meta)):
         _store_chunk(objects, item)
 
-    rendered = KnowledgeCatalog(objects, _LAYOUT).render(
-        "¿Qué documentación tienes disponible?",
-        QueryContext(system="calypso"),
-    )
-
-    assert "Calypso Integration API" in rendered
-    assert "Payments API v2" not in rendered
+    entries = KnowledgeCatalog(objects, _LAYOUT).entries(QueryContext(system="calypso"))
+    assert [entry.title for entry in entries] == ["Calypso Integration API"]

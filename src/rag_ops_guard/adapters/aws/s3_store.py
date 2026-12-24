@@ -11,10 +11,10 @@ class S3ObjectStore:
     def __init__(
         self,
         bucket: str,
-        endpoint_url: str,
-        region_name: str,
-        access_key: str,
-        secret_key: str,
+        endpoint_url: str | None,
+        region_name: str | None,
+        access_key: str | None = None,
+        secret_key: str | None = None,
     ) -> None:
         self._bucket = bucket
         self._client: Any = boto3.client(

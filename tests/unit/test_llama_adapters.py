@@ -1,109 +1,96 @@
-from __future__ import annotations
-
-from typing import Any
+import json
 
 import httpx
 import pytest
-from openai import APIConnectionError
 
-from rag_ops_guard.adapters.embeddings import llamacpp_embeddings
 from rag_ops_guard.adapters.embeddings.llamacpp_embeddings import LlamaCppEmbeddingAdapter
-from rag_ops_guard.adapters.llm import tokenizer
+from rag_ops_guard.adapters.llm.openai_tool_calling import OpenAIToolCallingAdapter
 from rag_ops_guard.adapters.llm.tokenizer import LlamaCppTokenCounter
+from rag_ops_guard.ports.interfaces import ModelMessage, ToolCall
+from tests.unit.test_agent_runtime import Lookup
 
 
-class FakeEmbeddings:
-    def __init__(self, **kwargs: Any) -> None:
-        self.kwargs = kwargs
+def test_model_http_contract_and_tool_registration() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        assert request.url.path == "/v1/chat/completions"
+        assert body["tools"][0]["function"]["name"] == "lookup"
+        assert body["messages"][-1]["content"] == "test"
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "finish_reason": "tool_calls",
+                        "message": {
+                            "content": None,
+                            "tool_calls": [
+                                {
+                                    "id": "1",
+                                    "function": {
+                                        "name": "lookup",
+                                        "arguments": '{"key":"x"}',
+                                    },
+                                }
+                            ],
+                        },
+                    }
+                ]
+            },
+        )
 
-    def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        return [[3.0, 4.0] for _ in texts]
-
-    def embed_query(self, text: str) -> list[float]:
-        del text
-        return [3.0, 4.0]
-
-
-class TransientEmbeddings(FakeEmbeddings):
-    def __init__(self, **kwargs: Any) -> None:
-        super().__init__(**kwargs)
-        self.query_calls = 0
-        self.document_calls = 0
-
-    @staticmethod
-    def _connection_error() -> APIConnectionError:
-        return APIConnectionError(request=httpx.Request("POST", "http://ovms/v3/embeddings"))
-
-    def embed_query(self, text: str) -> list[float]:
-        del text
-        self.query_calls += 1
-        if self.query_calls == 1:
-            raise self._connection_error()
-        return [3.0, 4.0]
-
-    def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        self.document_calls += 1
-        if self.document_calls == 1:
-            raise self._connection_error()
-        return [[3.0, 4.0] for _ in texts]
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        model = OpenAIToolCallingAdapter("http://local/v1", "test", client=client).bind_tools(
+            [Lookup()]
+        )
+        result = model.invoke([ModelMessage("user", "test")])
+    assert result.tool_calls == (ToolCall("1", "lookup", {"key": "x"}),)
 
 
-class FakeHttpResponse:
-    def raise_for_status(self) -> None:
-        return None
+def test_invalid_model_tool_arguments_are_rejected() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "tool_calls": [
+                                {"id": "1", "function": {"name": "lookup", "arguments": "[]"}}
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
 
-    def json(self) -> dict[str, object]:
-        return {"tokens": [1, 2, 3]}
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        adapter = OpenAIToolCallingAdapter("http://local/v1", "test", client=client)
+        with pytest.raises(ValueError, match="object"):
+            adapter.invoke([ModelMessage("user", "test")])
 
 
 def test_embedding_adapter_normalizes_and_validates_dimension(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(llamacpp_embeddings, "OpenAIEmbeddings", FakeEmbeddings)
-    adapter = LlamaCppEmbeddingAdapter("http://localhost:8081/v1", "embed", dimension=2)
-    assert adapter.embed_query("hello") == pytest.approx([0.6, 0.8])
-    assert adapter.embed_documents(["a", "b"])[1] == pytest.approx([0.6, 0.8])
+    def post(url: str, **kwargs: object) -> httpx.Response:
+        assert url.endswith("/embeddings")
+        return httpx.Response(
+            200,
+            json={"data": [{"index": 0, "embedding": [3.0, 4.0]}]},
+            request=httpx.Request("POST", url),
+        )
 
-
-def test_embedding_adapter_bounds_request_timeout_and_disables_sdk_retries(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A slow/unreachable compatible backend must fail fast and receive raw text."""
-    monkeypatch.setattr(llamacpp_embeddings, "OpenAIEmbeddings", FakeEmbeddings)
-    adapter = LlamaCppEmbeddingAdapter(
-        "http://localhost:8081/v1",
-        "embed",
-        dimension=2,
-        timeout_seconds=12.5,
-    )
-
-    assert adapter._client.kwargs["timeout"] == 12.5
-    assert adapter._client.kwargs["max_retries"] == 0
-    assert adapter._client.kwargs["check_embedding_ctx_length"] is False
-
-
-def test_embedding_adapter_retries_one_transient_connection_failure(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(llamacpp_embeddings, "OpenAIEmbeddings", TransientEmbeddings)
-    monkeypatch.setattr(llamacpp_embeddings, "sleep", lambda _seconds: None, raising=False)
-    adapter = LlamaCppEmbeddingAdapter("http://localhost:8081/v1", "embed", dimension=2)
-
-    assert adapter.embed_query("hello") == pytest.approx([0.6, 0.8])
-    assert adapter.embed_documents(["a"])[0] == pytest.approx([0.6, 0.8])
-    assert adapter._client.query_calls == 2
-    assert adapter._client.document_calls == 2
+    monkeypatch.setattr(httpx, "post", post)
+    assert LlamaCppEmbeddingAdapter("http://local/v1", "test", 2).embed_query("x") == [0.6, 0.8]
+    with pytest.raises(ValueError):
+        LlamaCppEmbeddingAdapter("http://local/v1", "test", 3).embed_query("x")
 
 
 def test_token_counter_calls_llama_tokenize(monkeypatch: pytest.MonkeyPatch) -> None:
-    captured: dict[str, object] = {}
+    def post(url: str, **kwargs: object) -> httpx.Response:
+        assert url.endswith("/tokenize")
+        return httpx.Response(200, json={"tokens": [1, 2]}, request=httpx.Request("POST", url))
 
-    def fake_post(url: str, **kwargs: object) -> FakeHttpResponse:
-        captured["url"] = url
-        captured.update(kwargs)
-        return FakeHttpResponse()
-
-    monkeypatch.setattr(tokenizer.httpx, "post", fake_post)
-    counter = LlamaCppTokenCounter("http://localhost:8081/v1")
-    assert counter("hello") == 3
-    assert captured["url"] == "http://localhost:8081/tokenize"
+    monkeypatch.setattr(httpx, "post", post)
+    assert LlamaCppTokenCounter("http://local/v1")("x") == 2

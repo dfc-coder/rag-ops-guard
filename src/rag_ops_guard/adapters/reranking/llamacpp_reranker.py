@@ -5,16 +5,16 @@ import httpx
 from rag_ops_guard.ports import RerankGrade
 
 _DEFAULT_INSTRUCTION = (
-    "Determine whether each document directly answers the enterprise integration-operations "
+    "Determine whether each document directly answers the operational "
     "query. Respect every explicit constraint in the query, including system, API, product, "
     "protocol, environment, version, and requested operation. A document about a different "
     "target is not relevant merely because it describes a similar operation."
 )
 _DEFAULT_BATCH_SIZE = 8
 _QWEN_SEQ_CLS_PREFIX = (
-    '<|im_start|>system\nJudge whether the Document meets the requirements based on the Query '
+    "<|im_start|>system\nJudge whether the Document meets the requirements based on the Query "
     'and the Instruct provided. Note that the answer can only be "yes" or "no".<|im_end|>\n'
-    '<|im_start|>user\n'
+    "<|im_start|>user\n"
 )
 _QWEN_SEQ_CLS_SUFFIX = "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
 
@@ -47,8 +47,7 @@ class LlamaCppRerankerAdapter:
     def _query(self, query: str) -> str:
         if self._openvino:
             return (
-                f"{_QWEN_SEQ_CLS_PREFIX}<Instruct>: {self._instruction}\n"
-                f"<Query>: {query.strip()}\n"
+                f"{_QWEN_SEQ_CLS_PREFIX}<Instruct>: {self._instruction}\n<Query>: {query.strip()}\n"
             )
         return f"Instruct: {self._instruction}\nQuery: {query.strip()}"
 
@@ -67,6 +66,7 @@ class LlamaCppRerankerAdapter:
                 "top_n": len(documents),
             },
             timeout=self._timeout_seconds,
+            trust_env=False,
         )
         response.raise_for_status()
         payload = response.json()

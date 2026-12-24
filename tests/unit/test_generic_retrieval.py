@@ -26,7 +26,7 @@ def test_generic_document_without_governance_metadata_remains_searchable() -> No
     item = evidence(meta=meta, text="The renderer uses a small intermediate document model.")
     objects = FakeObjectStore()
     objects.put_text(
-        "chunks/generic-notes/2.0/chunk-000.json",
+        "t/default/chunks/generic-notes/2.0/chunk-000.json",
         item.chunk.model_dump_json(),
     )
     search = KnowledgeSearch(

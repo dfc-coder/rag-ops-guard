@@ -9,7 +9,7 @@ from botocore.exceptions import ClientError
 from rag_ops_guard.adapters.aws import s3_store, s3_vectors
 from rag_ops_guard.adapters.aws.s3_store import S3ObjectStore
 from rag_ops_guard.adapters.aws.s3_vectors import S3VectorsStore
-from rag_ops_guard.tenancy import KeyLayout
+from rag_ops_guard.knowledge.keys import KeyLayout
 from tests.fixtures.builders import evidence
 from tests.fixtures.fakes import FakeObjectStore
 

@@ -1,14 +1,12 @@
 from contextlib import suppress
 from datetime import date
 
-import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from rag_ops_guard.domain.errors import CitationValidationError, DocumentValidationError
+from rag_ops_guard.domain.errors import DocumentValidationError
 from rag_ops_guard.domain.models import QueryContext
 from rag_ops_guard.ingestion.metadata import parse_document
-from rag_ops_guard.retrieval.citations import validate_citations
 from rag_ops_guard.retrieval.resolver import EvidenceResolver
 from tests.fixtures.builders import evidence, metadata
 
@@ -39,13 +37,3 @@ def test_resolver_is_deterministic_for_input_order(order: list[int]) -> None:
     expected = [item.chunk.id for item in resolver.resolve(items, QueryContext())]
     actual = [item.chunk.id for item in resolver.resolve([items[i] for i in order], QueryContext())]
     assert actual == expected
-
-
-@given(
-    st.text(min_size=1, max_size=80).filter(
-        lambda value: value != "payment-retry-policy:2.0:000:deadbeef"
-    )
-)
-def test_unknown_citation_ids_are_never_accepted(citation_id: str) -> None:
-    with pytest.raises(CitationValidationError):
-        validate_citations([citation_id], [evidence()])

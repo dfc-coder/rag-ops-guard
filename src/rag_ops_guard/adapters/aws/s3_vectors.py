@@ -6,8 +6,8 @@ from typing import Any
 import boto3
 
 from rag_ops_guard.domain.models import Chunk, Evidence
+from rag_ops_guard.knowledge.keys import KeyLayout
 from rag_ops_guard.ports import ObjectStore
-from rag_ops_guard.tenancy import KeyLayout
 
 
 class S3VectorsStore:
@@ -16,10 +16,10 @@ class S3VectorsStore:
         vector_bucket: str,
         index_name: str,
         object_store: ObjectStore,
-        endpoint_url: str,
-        region_name: str,
-        access_key: str,
-        secret_key: str,
+        endpoint_url: str | None,
+        region_name: str | None,
+        access_key: str | None = None,
+        secret_key: str | None = None,
         key_layout: KeyLayout | None = None,
     ) -> None:
         self._bucket = vector_bucket
@@ -82,7 +82,9 @@ class S3VectorsStore:
         for result in response.get("vectors", []):
             metadata = result.get("metadata") or {}
             chunk_s3_key = metadata.get("chunk_s3_key")
-            if not isinstance(chunk_s3_key, str) or not self._keys.owns(chunk_s3_key):
+            if not isinstance(chunk_s3_key, str) or not chunk_s3_key.startswith(
+                self._keys.chunks_prefix
+            ):
                 continue
             chunk = Chunk.model_validate_json(self._objects.get_text(chunk_s3_key))
             evidence.append(Evidence(chunk=chunk, distance=result.get("distance")))

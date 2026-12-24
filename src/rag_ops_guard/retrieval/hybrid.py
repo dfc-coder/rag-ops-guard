@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Literal
 
 from rag_ops_guard.domain.models import Chunk, Evidence, QueryContext
+from rag_ops_guard.knowledge.keys import KeyLayout
 from rag_ops_guard.ports import (
     EmbeddingProvider,
     ObjectStore,
@@ -20,36 +20,198 @@ _RRF_K = 60
 _AUTHORITY_TIE_BAND = 0.05
 _TOKEN_RE = re.compile(r"\w{2,}", re.UNICODE)
 _STOPWORDS = {
-    "the", "and", "what", "which", "who", "where", "when", "why", "how", "about",
-    "this", "that", "does", "with", "from", "tell", "explain", "give", "show", "write",
-    "implement", "summarize", "summary", "continue", "expand", "describe", "me", "can",
-    "could", "should", "would", "is", "are", "do", "did", "has", "have", "there", "any",
-    "after", "then", "next", "third", "previous", "current", "maximum", "default",
-    "automatic", "automated", "manual", "allowed", "number", "production", "staging", "para",
-    "por", "que", "qué", "cual", "cuál", "cuales", "cuáles", "como", "cómo", "cuando",
-    "cuándo", "donde", "dónde", "quien", "quién", "quienes", "quiénes", "cuantos",
-    "cuántos", "cuantas", "cuántas", "hay", "existe", "existen", "algun", "algún",
-    "alguna", "puede", "puedo", "debe", "dame", "explica", "explicame", "explícame",
-    "resume", "resumilo", "resumelo", "reformula", "reescribe", "escribe", "implementa",
-    "continua", "continúa", "amplia", "amplía", "muestra", "este", "esta", "esto", "del",
-    "las", "los", "una", "uno", "se", "entonces", "despues", "después", "luego",
-    "tercero", "tercera", "siguiente", "anterior", "maximo", "máximo", "maxima", "máxima",
-    "automatico", "automático", "automatica", "automática", "cantidad", "produccion",
-    "producción", "con", "sobre", "pasa", "sucede", "hace", "sabes", "dime", "decime",
+    "the",
+    "and",
+    "what",
+    "which",
+    "who",
+    "where",
+    "when",
+    "why",
+    "how",
+    "about",
+    "this",
+    "that",
+    "does",
+    "with",
+    "from",
+    "tell",
+    "explain",
+    "give",
+    "show",
+    "write",
+    "implement",
+    "summarize",
+    "summary",
+    "continue",
+    "expand",
+    "describe",
+    "me",
+    "can",
+    "could",
+    "should",
+    "would",
+    "is",
+    "are",
+    "do",
+    "did",
+    "has",
+    "have",
+    "there",
+    "any",
+    "after",
+    "then",
+    "next",
+    "third",
+    "previous",
+    "current",
+    "maximum",
+    "default",
+    "automatic",
+    "automated",
+    "manual",
+    "allowed",
+    "number",
+    "production",
+    "staging",
+    "para",
+    "por",
+    "que",
+    "qué",
+    "cual",
+    "cuál",
+    "cuales",
+    "cuáles",
+    "como",
+    "cómo",
+    "cuando",
+    "cuándo",
+    "donde",
+    "dónde",
+    "quien",
+    "quién",
+    "quienes",
+    "quiénes",
+    "cuantos",
+    "cuántos",
+    "cuantas",
+    "cuántas",
+    "hay",
+    "existe",
+    "existen",
+    "algun",
+    "algún",
+    "alguna",
+    "puede",
+    "puedo",
+    "debe",
+    "dame",
+    "explica",
+    "explicame",
+    "explícame",
+    "resume",
+    "resumilo",
+    "resumelo",
+    "reformula",
+    "reescribe",
+    "escribe",
+    "implementa",
+    "continua",
+    "continúa",
+    "amplia",
+    "amplía",
+    "muestra",
+    "este",
+    "esta",
+    "esto",
+    "del",
+    "las",
+    "los",
+    "una",
+    "uno",
+    "se",
+    "entonces",
+    "despues",
+    "después",
+    "luego",
+    "tercero",
+    "tercera",
+    "siguiente",
+    "anterior",
+    "maximo",
+    "máximo",
+    "maxima",
+    "máxima",
+    "automatico",
+    "automático",
+    "automatica",
+    "automática",
+    "cantidad",
+    "produccion",
+    "producción",
+    "con",
+    "sobre",
+    "pasa",
+    "sucede",
+    "hace",
+    "sabes",
+    "dime",
+    "decime",
     "contame",
 }
 _GENERIC_OPERATION_TOKENS = {
-    "api", "dlq", "http", "https", "id", "ids", "json", "p1", "p2", "p3", "p4", "rest",
-    "sla", "sql", "xml",
+    "api",
+    "dlq",
+    "http",
+    "https",
+    "id",
+    "ids",
+    "json",
+    "p1",
+    "p2",
+    "p3",
+    "p4",
+    "rest",
+    "sla",
+    "sql",
+    "xml",
 }
 _STRUCTURAL_TOKENS = {
-    "follow", "followup", "source", "sources", "query", "context", "user", "assistant", "turn",
-    "message", "previous", "current", "client", "cliente", "system", "sistema", "service",
-    "servicio", "the", "el", "la",
+    "follow",
+    "followup",
+    "source",
+    "sources",
+    "query",
+    "context",
+    "user",
+    "assistant",
+    "turn",
+    "message",
+    "previous",
+    "current",
+    "client",
+    "cliente",
+    "system",
+    "sistema",
+    "service",
+    "servicio",
+    "the",
+    "el",
+    "la",
 }
 _OPERATIONAL_ANCHOR_CONTEXT = {
-    "retry", "retries", "reintento", "reintentos", "timeout", "timeouts", "incident",
-    "incidente", "runbook", "sla", "api", "dlq",
+    "retry",
+    "retries",
+    "reintento",
+    "reintentos",
+    "timeout",
+    "timeouts",
+    "incident",
+    "incidente",
+    "runbook",
+    "sla",
+    "api",
+    "dlq",
 }
 _LOWERCASE_TARGET_PATTERNS = (
     re.compile(r"\b(?:permite|permiten)\s+([a-z][\w-]+)\b", re.IGNORECASE),
@@ -65,8 +227,6 @@ _LOWERCASE_TARGET_PATTERNS = (
         re.IGNORECASE,
     ),
 )
-
-QueryMode = Literal["knowledge", "probe"]
 
 
 @dataclass(frozen=True)
@@ -99,6 +259,7 @@ class KnowledgeSearch:
         context_k: int = 4,
         min_relevance: float = 0.5,
         domain_min_relevance: float = 0.5,
+        key_layout: KeyLayout | None = None,
     ) -> None:
         self._embeddings = embeddings
         self._vectors = vectors
@@ -109,30 +270,23 @@ class KnowledgeSearch:
         self._context_k = context_k
         self._min_relevance = min_relevance
         self._domain_min_relevance = domain_min_relevance
+        self._keys = key_layout or KeyLayout("default")
         self._bm25: BM25Index | None = None
 
     def search(
         self,
         query: str,
         context: QueryContext,
-        *,
-        query_mode: QueryMode = "knowledge",
-        ranking_query: str | None = None,
     ) -> KnowledgeSearchResult:
         """Measure corpus affinity before policy resolution, then evidence support after it."""
-        dense_query = embedding_query(query) if query_mode == "knowledge" else query.strip()
+        dense_query = embedding_query(query)
         dense_vector = self._embeddings.embed_query(dense_query)
         dense = self._vectors.query(dense_vector, self._candidate_k)
         lexical = self._lexical_index().search(query, limit=self._candidate_k)
         fused = reciprocal_rank_fusion(dense=dense, lexical=lexical)
 
         standalone_query = query.strip()
-        literal_query = (ranking_query or "").strip()
-        relevance_query = (
-            f"{standalone_query}\n{literal_query}"
-            if literal_query and literal_query != standalone_query
-            else standalone_query
-        )
+        relevance_query = standalone_query
 
         raw_grades = self._reranker.grade(
             relevance_query,
@@ -210,7 +364,7 @@ class KnowledgeSearch:
 
     def _build_lexical_index(self) -> BM25Index:
         evidence: list[Evidence] = []
-        for key in self._objects.list_keys("chunks/"):
+        for key in self._objects.list_keys(self._keys.chunks_prefix):
             if not key.endswith(".json"):
                 continue
             chunk = Chunk.model_validate_json(self._objects.get_text(key))
@@ -311,15 +465,13 @@ def _reranker_document(item: Evidence) -> str:
     return "\n".join(parts)
 
 
-def _filter_candidates_by_explicit_anchors(query: str, candidates: list[Evidence]) -> list[Evidence]:
+def _filter_candidates_by_explicit_anchors(
+    query: str, candidates: list[Evidence]
+) -> list[Evidence]:
     anchors = _explicit_query_anchors(query)
     if not anchors:
         return candidates
-    return [
-        item
-        for item in candidates
-        if anchors.issubset(_all_tokens(_reranker_document(item)))
-    ]
+    return [item for item in candidates if anchors.issubset(_all_tokens(_reranker_document(item)))]
 
 
 def _explicit_query_anchors(text: str) -> set[str]:
@@ -331,7 +483,11 @@ def _explicit_query_anchors(text: str) -> set[str]:
     for index, match in enumerate(matches):
         token = match.group(0)
         folded = token.casefold()
-        if folded in _STOPWORDS or folded in _GENERIC_OPERATION_TOKENS or folded in _STRUCTURAL_TOKENS:
+        if (
+            folded in _STOPWORDS
+            or folded in _GENERIC_OPERATION_TOKENS
+            or folded in _STRUCTURAL_TOKENS
+        ):
             continue
 
         has_letter = any(char.isalpha() for char in token)

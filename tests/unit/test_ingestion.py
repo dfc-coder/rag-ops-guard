@@ -1,6 +1,6 @@
 from rag_ops_guard.ingestion.chunker import MarkdownChunker
 from rag_ops_guard.ingestion.service import IngestionService
-from rag_ops_guard.tenancy import KeyLayout
+from rag_ops_guard.knowledge.keys import KeyLayout
 from tests.fixtures.fakes import FakeEmbeddingProvider, FakeObjectStore, FakeVectorStore
 
 DOCUMENT = """---

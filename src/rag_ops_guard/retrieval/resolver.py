@@ -38,9 +38,7 @@ class EvidenceResolver:
             and meta.environment not in {context.environment, "all"}
         ):
             return False
-        if context.api_version and meta.version != context.api_version:
-            return False
-        return True
+        return not (context.api_version and meta.version != context.api_version)
 
     def _resolve_logical_document(self, group: list[Evidence]) -> list[Evidence]:
         generic = [item for item in group if not item.chunk.metadata.has_governance_metadata]

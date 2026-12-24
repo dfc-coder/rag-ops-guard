@@ -23,7 +23,7 @@ def _item(logical_id: str, title: str, text: str, *, distance: float) -> Evidenc
 def _store(objects: FakeObjectStore, items: list[Evidence]) -> None:
     for item in items:
         objects.put_text(
-            f"chunks/{item.chunk.logical_id}/{item.chunk.version}/chunk-000.json",
+            f"t/default/chunks/{item.chunk.logical_id}/{item.chunk.version}/chunk-000.json",
             item.chunk.model_dump_json(),
         )
 
@@ -64,7 +64,7 @@ def test_reranker_sees_dense_only_candidate_pushed_below_rrf_cutoff() -> None:
         context_k=1,
     )
 
-    result = search.search("reintentos permitidos", QueryContext(), query_mode="probe")
+    result = search.search("reintentos permitidos", QueryContext())
 
     assert result.supported is True
     assert result.admitted[0].chunk.logical_id == "zzz-authoritative-target"

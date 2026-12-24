@@ -1,19 +1,23 @@
-from __future__ import annotations
-
 from typing import Any
 
-from rag_ops_guard.agent.conversation import ConversationAgent
-from rag_ops_guard.agent.tools import SearchDocumentsTool
-from rag_ops_guard.domain.models import QueryContext, StructuredAnswer
-from rag_ops_guard.ports.interfaces import ModelMessage, ModelTurn, Tool
-from rag_ops_guard.retrieval.hybrid import KnowledgeSearch, KnowledgeSearchResult
+from rag_ops_guard.agent.core import Agent, TaskStatus
+from rag_ops_guard.domain.models import QueryContext
+from rag_ops_guard.knowledge.keys import KeyLayout
+from rag_ops_guard.knowledge.tools import SearchDocumentsTool
+from rag_ops_guard.ports.interfaces import ModelTurn
+from rag_ops_guard.retrieval.hybrid import KnowledgeSearch
 from tests.fixtures.builders import evidence
-from tests.fixtures.fakes import FakeEmbeddingProvider, FakeObjectStore, FakeReranker, FakeVectorStore
+from tests.fixtures.fakes import (
+    FakeEmbeddingProvider,
+    FakeObjectStore,
+    FakeReranker,
+    FakeVectorStore,
+)
+from tests.unit.test_agent_runtime import Model
 
 
 class DropResolver:
     def resolve(self, _items: list[Any], _context: QueryContext, limit: int = 5) -> list[Any]:
-        del limit
         return []
 
 
@@ -33,7 +37,7 @@ def _search(
     item.chunk.title = "Widget Policy"
     objects = FakeObjectStore()
     objects.put_text(
-        f"chunks/{item.chunk.logical_id}/{item.chunk.version}/chunk-000.json",
+        KeyLayout("default").chunk_key(item.chunk.logical_id, item.chunk.version, 0),
         item.chunk.model_dump_json(),
     )
     return KnowledgeSearch(
@@ -49,84 +53,32 @@ def _search(
     )
 
 
-def test_domain_relevance_is_measured_before_governance_resolution() -> None:
-    """SPEC-4.1 / SPEC-4.2"""
-    result = _search(DropResolver()).search("widget policy", QueryContext())
-
-    assert result.domain_relevance == 0.91
-    assert result.grounded_relevance == 0.0
-    assert result.admitted == []
-
-
-def test_grounded_relevance_is_measured_after_resolution() -> None:
-    """SPEC-4.2"""
-    result = _search(KeepResolver()).search("widget policy", QueryContext())
-
-    assert result.domain_relevance == 0.91
-    assert result.grounded_relevance == 0.91
-    assert result.supported is True
+def test_domain_score_before_governance_and_grounding_after() -> None:
+    removed = _search(DropResolver()).search("widget policy", QueryContext())
+    assert removed.domain_relevance == 0.91
+    assert removed.grounded_relevance == 0
+    assert not removed.admitted
+    kept = _search(KeepResolver()).search("widget policy", QueryContext())
+    assert kept.domain_relevance == kept.grounded_relevance == 0.91
+    assert kept.supported
 
 
-def test_domain_floor_prohibits_grounding_even_when_grounded_floor_is_lower() -> None:
-    """SPEC-4.2"""
-    result = _search(
-        KeepResolver(),
-        score=0.70,
-        domain_floor=0.80,
-        grounded_floor=0.60,
-    ).search("widget policy", QueryContext())
-
-    assert result.domain_relevance == 0.70
-    assert result.grounded_relevance == 0.70
-    assert result.domain_related is False
-    assert result.admitted == []
-    assert result.supported is False
-
-
-class ProbeKnowledge:
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, str]] = []
-
-    def search(self, query: str, _context: QueryContext, **kwargs: Any) -> KnowledgeSearchResult:
-        self.calls.append((query, str(kwargs.get("query_mode"))))
-        return KnowledgeSearchResult(
-            dense=[],
-            lexical=[],
-            fused=[],
-            admitted=[],
-            relevance=0.0,
-            domain_relevance=0.12,
-            grounded_relevance=0.0,
-            domain_related=False,
-            supported=False,
-        )
-
-
-class DirectModel:
-    def bind_tools(self, _tools: list[Tool]) -> DirectModel:
-        return self
-
-    def invoke(self, _messages: list[ModelMessage]) -> ModelTurn:
-        return ModelTurn(content="Eight planets orbit the Sun.")
-
-    def invoke_structured(self, _messages: list[ModelMessage], _schema: type[Any]) -> StructuredAnswer:
-        return StructuredAnswer.model_validate(
-            {"segments": [{"text": "Eight planets orbit the Sun.", "citation_ids": []}]}
-        )
-
-
-def test_direct_turn_does_not_probe_document_retrieval_without_a_tool_call() -> None:
-    knowledge = ProbeKnowledge()
-    search_tool = SearchDocumentsTool(knowledge)  # type: ignore[arg-type]
-    agent = ConversationAgent(model=DirectModel(), tools=[search_tool])
-
-    result = agent.invoke(
-        "How many planets are in the solar system?",
-        thread_id="no-probe",
-        context=QueryContext(),
+def test_domain_floor_prohibits_grounding_even_when_evidence_floor_is_lower() -> None:
+    result = _search(KeepResolver(), score=0.70, domain_floor=0.80, grounded_floor=0.60).search(
+        "widget policy", QueryContext()
     )
+    assert result.domain_relevance == result.grounded_relevance == 0.70
+    assert not result.domain_related and not result.admitted and not result.supported
 
-    assert knowledge.calls == []
-    assert result.tool_calls == 0
-    assert result.domain_relevance_score is None
-    assert result.grounded_relevance_score is None
+
+def test_direct_answer_does_not_search_even_when_knowledge_tool_registered() -> None:
+    class NeverSearch:
+        def search(self, *args: Any, **kwargs: Any) -> Any:
+            raise AssertionError("unexpected retrieval")
+
+    model = Model([ModelTurn(content="eight")])
+    agent = Agent(model, [SearchDocumentsTool(NeverSearch())])  # type: ignore[arg-type]
+    result = agent.run("How many planets orbit the sun?")
+    assert result.status == TaskStatus.COMPLETED
+    assert not result.observations
+    assert len(model.messages) == 1
