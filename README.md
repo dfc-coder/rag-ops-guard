@@ -2,7 +2,8 @@
 
 A lean, provider-independent agent core evolving toward an autonomous SRE product.
 Its SRE inspection observes one authorized Kubernetes Deployment and optionally correlates
-scoped Prometheus telemetry; it makes no infrastructure changes. Operational knowledge remains
+scoped Prometheus telemetry. It can also monitor that workload continuously and deduplicate
+sustained anomalies; it makes no infrastructure changes. Operational knowledge remains
 a separate, explicitly requested capability.
 
 ## Core contract
@@ -216,15 +217,72 @@ Explicit `--diagnose` passes only aggregate numeric observations, limits and fix
 to the selected LLM, without raw series labels, hostnames or credentials. No RAG, LLM or local
 model is needed for deterministic inspection. No infrastructure changes are executed.
 
+### Continuous monitoring
+
+The same observation path can now run as a foreground, read-only monitor:
+
+```bash
+# One workload, no model required:
+uv run --locked rag-ops sre watch --metrics
+
+# Optional single diagnosis per confirmed incident:
+uv run --locked rag-ops sre watch --metrics --diagnose
+
+# Finite lab test:
+uv run --locked rag-ops sre watch --metrics --interval 120 --confirm 3 --recover 2 --cycles 8
+```
+
+Omit `--metrics` to monitor only Deployment convergence. Use the same authorized
+Kubernetes/Prometheus configuration as `inspect`. No additional credentials or permissions
+are needed, and no model or document retrieval is initialized unless diagnosis is requested
+and an incident is confirmed.
+
+| Option | Default | Contract |
+|---|---:|---|
+| `--interval` | 120 seconds | Wait after each completed poll, 15–3600 seconds |
+| `--confirm` | 3 | Consecutive abnormal observations of the **same signal**, 1–20 |
+| `--recover` | 2 | Consecutive complete normal observations, 1–20 |
+| `--cycles` | Unlimited | Stop after 1–100000 observations if supplied |
+
+When Prometheus is configured, the interval must be greater than the recording-rule
+freshness limit (90 seconds by default), so an unchanged recording-rule sample cannot
+satisfy two successive polls under a stable clock. The underlying five-minute metric windows
+can overlap; confirmation is a policy over observations, not statistical independence.
+
+A single incident is opened for the configured workload when a signal reaches the confirmation
+count. More confirmed signals update the same incident. Missing/stale evidence, low traffic,
+or a different signal cannot count toward confirmation. Recovery requires the full configured
+observation set to be known and normal for the recovery count; missing data cannot close an
+incident. If zero replicas are requested, the monitor waits for observed zero replicas before
+counting Deployment convergence as normal.
+
+Every cycle produces one flushed NDJSON record containing the original observations, signal
+states, abnormal streaks, optional diagnosis, and an incident ID and transition
+(`opened`, `updated`, `resolved`, or `none`). The current observation assessment and open
+incident state are intentionally separate. A confirmed incident can remain open during
+unknown observations or the recovery waiting period. A new incident gets a new ID.
+
+`--diagnose` makes at most one diagnostic attempt per incident opening, including a failed
+attempt; updates and subsequent cycles do not retry it. Only aggregate observations and
+fixed finding identifiers are passed to the chosen model. The poll is sequential and the
+configured model timeout can delay the next observation; no queue, worker, or background
+service is introduced. At most one scoped Kubernetes request plus four fixed Prometheus queries
+per cycle; no overlapping polls or catch-up bursts.
+
+Incident state is in process memory. Restarting the monitor loses confirmation and
+deduplication state; any redirected NDJSON output is a record of observations, not a
+persistent incident database. A finite run exits 0 after the requested cycle budget;
+Ctrl-C exits 130. Operational status is in the NDJSON, not the watch process exit code.
+No automatic remediation or infrastructure mutation is enabled.
+
 ### SRE delivery sequence
 
-1. Validate the implemented Deployment inspection and Prometheus telemetry in an authorized lab.
-2. Implement sustained-anomaly monitoring with deterministic thresholds, bounded request
-   frequency and no model calls when there is no relevant anomaly.
-3. Add incident deduplication and evidence history only once the observation loop needs them.
-4. Evaluate proposed capacity changes against HPA ownership, policy bounds and operator review
+1. Validate Deployment inspection, Prometheus telemetry and the continuous monitor in an
+   authorized Kubernetes lab, with healthy, sustained-anomaly and recovery scenarios.
+2. Add durable incident history and restart-safe deduplication to the existing monitor.
+3. Evaluate proposed capacity changes against HPA ownership, policy bounds and operator review
    in a lab; verify results against metrics before considering further authorization.
-5. Extend the same evidence/verifications to traffic management and self-healing. Keep
+4. Extend the same evidence/verifications to traffic management and self-healing. Keep
    Kubernetes native controllers responsible for normal reconciliation.
 
 The remaining steps are proposed, not implemented functionality. The RAG capability stays

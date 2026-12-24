@@ -17,6 +17,7 @@ from rag_ops_guard.sre.inspection import SRESettings
 Metric = Literal["requests_per_second", "error_ratio", "p95_seconds", "cpu_to_requests_ratio"]
 MetricReason = Literal["ok", "missing_or_stale", "invalid_response", "unavailable"]
 TelemetryAssessment = Literal["within_thresholds", "anomaly_detected", "unknown"]
+SignalState = Literal["normal", "abnormal", "unknown"]
 
 # A recording rule is an explicit, operator-reviewed mapping, not a model-provided query.
 _RECORDS: dict[Metric, str] = {
@@ -61,6 +62,7 @@ class TelemetryObservation(BaseModel):
     readings: dict[Metric, MetricReading]
     assessment: TelemetryAssessment
     findings: list[str] = Field(default_factory=list)
+    signals: dict[str, SignalState] = Field(default_factory=dict)
     limits: dict[str, float] = Field(default_factory=dict)
     reason: str
 
@@ -137,6 +139,11 @@ def unavailable_telemetry(*, reason: str = "configuration_unavailable") -> Telem
         evaluated_at=datetime.now(UTC),
         readings={metric: MetricReading(reason="unavailable") for metric in _RECORDS},
         assessment="unknown",
+        signals={
+            "high_error_ratio": "unknown",
+            "high_p95_latency": "unknown",
+            "high_cpu_to_requests_ratio": "unknown",
+        },
         reason=reason,
     )
 
@@ -197,11 +204,10 @@ def assess_telemetry(
     }
     rate = readings["requests_per_second"].value
     enough_traffic = rate is not None and rate >= settings.sre_min_requests_per_second
-    findings: list[str] = []
+    signals: dict[str, SignalState] = {}
     if settings.sre_request_rate_limit is not None:
         limits["request_rate"] = settings.sre_request_rate_limit
-        if rate is not None and rate > settings.sre_request_rate_limit:
-            findings.append("high_request_rate")
+        signals["high_request_rate"] = _signal(rate, settings.sre_request_rate_limit)
     checks: tuple[tuple[Metric, float, bool, str], ...] = (
         ("error_ratio", settings.sre_error_ratio_limit, enough_traffic, "high_error_ratio"),
         ("p95_seconds", settings.sre_p95_seconds_limit, enough_traffic, "high_p95_latency"),
@@ -214,9 +220,9 @@ def assess_telemetry(
     )
     for metric, limit, eligible, finding in checks:
         reading = readings[metric].value
-        if eligible and reading is not None and reading > limit:
-            findings.append(finding)
+        signals[finding] = _signal(reading if eligible else None, limit)
 
+    findings = [name for name, state in signals.items() if state == "abnormal"]
     complete = all(item.value is not None for item in readings.values())
     assessment: TelemetryAssessment
     if findings:
@@ -232,6 +238,13 @@ def assess_telemetry(
         readings=readings,
         assessment=assessment,
         findings=findings,
+        signals=signals,
         limits=limits,
         reason=reason,
     )
+
+
+def _signal(value: float | None, limit: float) -> SignalState:
+    if value is None:
+        return "unknown"
+    return "abnormal" if value > limit else "normal"
