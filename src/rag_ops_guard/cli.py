@@ -26,7 +26,12 @@ def main() -> int:
     sre_commands = sre.add_subparsers(dest="sre_command", required=True)
     inspect = sre_commands.add_parser("inspect", help="inspect one configured Deployment")
     inspect.add_argument(
-        "--diagnose", action="store_true", help="send a replica deficit summary to the selected LLM"
+        "--metrics", action="store_true", help="include scoped Prometheus telemetry"
+    )
+    inspect.add_argument(
+        "--diagnose",
+        action="store_true",
+        help="send aggregate abnormal observations to the selected LLM",
     )
     args = parser.parse_args()
 
@@ -47,7 +52,7 @@ def main() -> int:
             return 0
 
         if args.command == "sre":
-            return _inspect(args.diagnose)
+            return _inspect(args.diagnose, metrics=args.metrics)
 
         settings = Settings.from_env()
         tools = []
@@ -88,16 +93,37 @@ def main() -> int:
     return 1
 
 
-def _inspect(diagnose: bool) -> int:
+def _inspect(diagnose: bool, *, metrics: bool = False) -> int:
     from rag_ops_guard.sre.inspection import SRESettings, inspect_deployment
 
-    observation = inspect_deployment(SRESettings.from_env())
+    scope = SRESettings.from_env()
+    observation = inspect_deployment(scope)
     result: dict[str, object] = {
         "observation": observation.model_dump(mode="json"),
         "diagnosis": None,
     }
-    if diagnose and observation.assessment == "not_ready":
-        # Explicit opt-in: send only replica/generation counts, not raw cluster data or credentials.
+    abnormal = observation.assessment == "not_ready"
+    unknown = observation.assessment == "unknown"
+    if metrics:
+        from rag_ops_guard.sre.telemetry import (
+            PrometheusSettings,
+            collect_telemetry,
+            unavailable_telemetry,
+        )
+
+        try:
+            telemetry = collect_telemetry(scope, PrometheusSettings.from_env())
+        except (ValueError, OSError):
+            telemetry = unavailable_telemetry()
+        result["telemetry"] = telemetry.model_dump(mode="json")
+        abnormal = abnormal or telemetry.assessment == "anomaly_detected"
+        unknown = unknown or telemetry.assessment == "unknown"
+        result["assessment"] = (
+            "anomaly_detected" if abnormal else "unknown" if unknown else "within_thresholds"
+        )
+
+    if diagnose and abnormal:
+        # Explicit opt-in: send aggregate observations, never raw cluster data or credentials.
         evidence = observation.model_dump(
             include={
                 "desired",
@@ -111,11 +137,14 @@ def _inspect(diagnose: bool) -> int:
             },
             mode="json",
         )
+        if metrics:
+            evidence["telemetry"] = result["telemetry"]
         try:
             diagnosis = build_agent(Settings.from_env()).run(
-                "Explain the Kubernetes Deployment replica/rollout deficit using only "
-                "the following observation. Identify missing evidence and safe next checks. "
-                "Do not infer root cause or claim any change was executed. " + json.dumps(evidence)
+                "Explain the Kubernetes Deployment replica/rollout and telemetry observations "
+                "using only the following aggregate evidence. Identify missing evidence and "
+                "safe next checks. Metrics and replica counts do not prove root cause. "
+                "Do not claim any change was executed. " + json.dumps(evidence)
             )
             result["diagnosis"] = {
                 "status": diagnosis.status.value,
@@ -129,9 +158,9 @@ def _inspect(diagnose: bool) -> int:
                 "reason": "model_configuration_unavailable",
             }
     print(json.dumps(result, ensure_ascii=False))
-    if observation.assessment == "unknown":
-        return 2
-    return 1 if observation.assessment == "not_ready" else 0
+    if abnormal:
+        return 1
+    return 2 if unknown else 0
 
 
 if __name__ == "__main__":

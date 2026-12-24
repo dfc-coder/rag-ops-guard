@@ -111,6 +111,7 @@ def test_sre_non_anomalous_or_unknown_never_loads_generation_or_knowledge(
     monkeypatch.setenv("RAG_OPS_LLM_PROVIDER", "invalid")
     monkeypatch.setenv("RAG_OPS_EMBEDDING_DIMENSION", "invalid")
     monkeypatch.setenv("RAG_OPS_RERANKER_BASE_URL", "invalid")
+    monkeypatch.setenv("RAG_OPS_SRE_PROMETHEUS_URL", "invalid")
     assert cli._inspect(True) == (2 if assessment == "unknown" else 0)
     assert json.loads(capsys.readouterr().out)["diagnosis"] is None
 

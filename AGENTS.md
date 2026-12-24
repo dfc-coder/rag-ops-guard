@@ -8,4 +8,4 @@
 - Do not reintroduce multi-tenancy, a distributed configuration control plane, a second reflection/final-answer model pass or parallel UI stacks without an approved concrete product need.
 - Preserve evidence-admission, input-validation and security regressions.
 - Run `make check` before handoff. Distinguish simulated HTTP/model tests from physical runtime validation.
-- The first SRE capability is a scoped read-only Deployment observation. Keep normal reconciliation in Kubernetes; next changes must demonstrate an authorized, bounded operational use case end to end.
+- The SRE capability is a scoped read-only Deployment observation with optional fixed Prometheus telemetry. Never treat missing metrics as zero or a threshold crossing as proof of root cause. Keep normal reconciliation in Kubernetes; next changes must demonstrate an authorized, bounded operational use case end to end.

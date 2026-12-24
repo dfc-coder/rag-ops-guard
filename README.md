@@ -1,8 +1,9 @@
 # RAG Ops Guard
 
 A lean, provider-independent agent core evolving toward an autonomous SRE product.
-Its first SRE feature observes one authorized Kubernetes Deployment; it makes no infrastructure
-changes. Operational knowledge remains a separate, explicitly requested capability.
+Its SRE inspection observes one authorized Kubernetes Deployment and optionally correlates
+scoped Prometheus telemetry; it makes no infrastructure changes. Operational knowledge remains
+a separate, explicitly requested capability.
 
 ## Core contract
 
@@ -153,18 +154,80 @@ If model configuration or inference fails, the deterministic observation is pres
 Diagnosis is advisory; the mismatch is not proof of a root cause or an incident.
 No mutation tools, scheduling or automatic remediation are enabled.
 
+### Correlate Prometheus with Kubernetes
+
+With the Kubernetes settings above and a Prometheus server containing the four workload
+recording rules:
+
+```bash
+export RAG_OPS_SRE_PROMETHEUS_URL=https://your-authorized-prometheus
+# Optional independent Prometheus identity and private CA:
+# export RAG_OPS_SRE_PROMETHEUS_TOKEN_FILE=/path/to/prometheus-token
+# export RAG_OPS_SRE_PROMETHEUS_CA_FILE=/path/to/prometheus-ca.crt
+uv run --locked rag-ops sre inspect --metrics
+# Optional diagnosis only on a known threshold violation or replica mismatch:
+uv run --locked rag-ops sre inspect --metrics --diagnose
+```
+
+Unauthenticated loopback HTTP (for example `http://127.0.0.1:9090`) is supported for a local lab.
+All other endpoints require HTTPS; redirects and ambient proxies are disabled. The Prometheus
+identity must have read-only access to the authorized metrics endpoint. Prometheus label
+filters are an observation scope, **not an authorization boundary**; use a scoped read identity
+or an appropriately restricted endpoint.
+
+The adapter executes exactly four fixed instant queries at one common evaluation timestamp.
+Each recording rule must expose exactly one float series with `namespace` and `deployment`
+labels matching the configured Kubernetes resource. The example
+[`lab/prometheus/workload.rules.yml`](lab/prometheus/workload.rules.yml) maps the following signals:
+
+| Rule | Signal | Unit | Lab limit |
+|---|---|---|---|
+| `rag_ops:http_requests:rate5m` | Request rate (5 min) | requests/s | minimum 1 for HTTP anomaly evaluation; no maximum by default |
+| `rag_ops:http_5xx:ratio5m` | HTTP 5xx ratio (5 min) | fraction | 0.05 |
+| `rag_ops:http_latency_seconds:p95_5m` | HTTP p95 (5 min) | seconds | 0.5 |
+| `rag_ops:cpu_to_requests:ratio5m` | CPU cores used (5 min) / requested cores | ratio | 0.85 |
+
+These limits are lab defaults, not production SLOs. Configure them per workload using
+`RAG_OPS_SRE_MIN_REQUESTS_PER_SECOND`, `RAG_OPS_SRE_ERROR_RATIO_LIMIT`,
+`RAG_OPS_SRE_P95_SECONDS_LIMIT` and `RAG_OPS_SRE_CPU_TO_REQUESTS_LIMIT`.
+Set optional `RAG_OPS_SRE_REQUEST_RATE_LIMIT` to detect request rates above a workload-specific
+capacity threshold even before latency/errors rise. The CPU ratio is not node CPU utilization
+or a CPU limit; it may exceed 1.
+
+The example rules assume counters and classic histograms instrumented with the listed metric
+names and status label, and workload enrichment of CPU and resource-request series with matching
+namespace/deployment labels. Kubernetes does not add those deployment labels automatically.
+Review scrape completeness, histogram buckets, absence of duplicate samples, and CPU request
+coverage before using these rules; adapt the mapping to your instrumentation. Rules are examples,
+not automatically installed. Validate with `promtool check rules lab/prometheus/workload.rules.yml`
+and an authorized lab Prometheus instance. The recording-rule timestamp gate defaults to 90s
+(configurable with `RAG_OPS_SRE_PROMETHEUS_FRESHNESS_SECONDS`); this detects stale rule samples,
+not the completeness of their underlying scrape population.
+
+Missing, stale, ambiguous, non-finite or invalid signals remain unknown, never zero. At low
+request volume HTTP error/latency thresholds are not evaluated; CPU evidence is independent.
+`--metrics` preserves the Deployment observation even if Prometheus is unavailable. A known
+replica mismatch or threshold violation produces exit 1; insufficient evidence without a known
+anomaly produces exit 2. Otherwise exit 0 means observations within configured limits, not proof
+of availability. This is one snapshot of a rolling window, not an incident, trend detector or
+continuous monitor. A known anomaly can coexist with missing signals.
+
+Explicit `--diagnose` passes only aggregate numeric observations, limits and fixed finding labels
+to the selected LLM, without raw series labels, hostnames or credentials. No RAG, LLM or local
+model is needed for deterministic inspection. No infrastructure changes are executed.
+
 ### SRE delivery sequence
 
-1. Validate the read-only Deployment inspection in an authorized Kubernetes lab.
-2. Add scoped Prometheus telemetry (request-rate, errors, p95 latency, utilization) and
-   compare to the deployment observation; model only on relevant sustained anomalies.
+1. Validate the implemented Deployment inspection and Prometheus telemetry in an authorized lab.
+2. Implement sustained-anomaly monitoring with deterministic thresholds, bounded request
+   frequency and no model calls when there is no relevant anomaly.
 3. Add incident deduplication and evidence history only once the observation loop needs them.
 4. Evaluate proposed capacity changes against HPA ownership, policy bounds and operator review
    in a lab; verify results against metrics before considering further authorization.
 5. Extend the same evidence/verifications to traffic management and self-healing. Keep
    Kubernetes native controllers responsible for normal reconciliation.
 
-This is a delivery sequence, not implemented functionality. The RAG capability stays
+The remaining steps are proposed, not implemented functionality. The RAG capability stays
 available for independently requested runbook/incident context; absence or failure of that
 capability must not prevent SRE observation or diagnosis.
 
