@@ -1,8 +1,8 @@
 # RAG Ops Guard
 
-A lean, provider-independent, task-oriented agent core with optional operational knowledge.
-The next product increment is an SRE agent; this change deliberately does not implement
-Kubernetes, automated infrastructure changes or a background reconciliation loop.
+A lean, provider-independent agent core evolving toward an autonomous SRE product.
+Its first SRE feature observes one authorized Kubernetes Deployment; it makes no infrastructure
+changes. Operational knowledge remains a separate, explicitly requested capability.
 
 ## Core contract
 
@@ -17,8 +17,9 @@ router, second final-answer inference, conversation state or mandatory search. T
 contains actual tool observations, separately from the model's final text; it does not assert
 that every statement in that text is grounded.
 
-The default CLI registers no tools. The optional knowledge mode registers only read-only
-document search and listing. No shell, network administration or infrastructure mutation tools
+The default CLI registers no tools. The explicit `run --knowledge` mode registers only
+read-only document search and listing. `sre inspect` uses deterministic observations instead
+of document retrieval and does not require a model. No shell, network administration or infrastructure mutation tools
 are provided. Use one process per authorized environment; the CLI is not a multi-tenant service.
 
 ## Run with a local or cloud model
@@ -78,14 +79,16 @@ and physical runtime tuning are outside this cleanup. Settings use explicitly ex
 ## Optional knowledge
 
 The previous hybrid retrieval (dense + BM25 + RRF), document governance resolver, reranker
-and ingestion are retained. Search runs once when requested. The S3/S3 Vectors adapters
+and ingestion are retained. Knowledge settings and composition are separate from the agent and
+SRE runtime. The previous `RAG_OPS_KNOWLEDGE_ENABLED` environment switch is replaced by explicit
+`run --knowledge`; it no longer implicitly registers tools. Ingestion does not initialize
+generation or reranking; retrieval does not initialize ingestion or tokenization. The S3/S3 Vectors adapters
 can use existing AWS resources or compatible infrastructure, plus existing embedding and
 reranker HTTP endpoints. Provision those resources independently; there is no embedded
 cloud control plane or hidden environment bootstrap.
 
 ```bash
 uv sync --locked --extra knowledge
-export RAG_OPS_KNOWLEDGE_ENABLED=true
 export RAG_OPS_S3_DOCUMENT_BUCKET=your-document-bucket
 export RAG_OPS_S3_VECTOR_BUCKET=your-vector-bucket
 export RAG_OPS_S3_VECTOR_INDEX=your-existing-index
@@ -97,7 +100,7 @@ export RAG_OPS_RERANKER_BASE_URL=http://127.0.0.1:8082
 # Optional compatible endpoint: RAG_OPS_AWS_ENDPOINT_URL
 # Set standard AWS identity through the SDK provider chain.
 uv run --locked --extra knowledge rag-ops ingest knowledge-base/runbooks/calypso-timeout.md
-uv run --locked --extra knowledge rag-ops run --json "What does the timeout runbook say?"
+uv run --locked --extra knowledge rag-ops run --knowledge --json "What does the timeout runbook say?"
 ```
 
 Ingestion defaults to an approximate, deterministic UTF-8 token estimate, requiring no model
@@ -114,6 +117,56 @@ boundary: use the standard AWS identity and resource access policies for isolati
 
 Retrieved material is untrusted data. Only admitted source chunks enter a tool result.
 An observation is evidence of a tool response, not proof that an LLM claim is correct.
+
+## First SRE capability: inspect a Deployment
+
+Use an authorized test namespace and identity with only read access to the named Deployment.
+Configure the Kubernetes API server HTTPS origin, Deployment name, namespace, and a file
+containing an authorized short-lived service-account token:
+
+```bash
+export RAG_OPS_SRE_API_URL=https://your-authorized-api-server
+export RAG_OPS_SRE_NAMESPACE=lab
+export RAG_OPS_SRE_DEPLOYMENT=demo
+export RAG_OPS_SRE_TOKEN_FILE=/path/to/token
+# If the API server uses a private CA:
+export RAG_OPS_SRE_CA_FILE=/path/to/ca.crt
+uv run --locked rag-ops sre inspect
+```
+
+The command performs a single scoped GET, uses verified TLS, never follows redirects and never
+sends the bearer token or raw Kubernetes resource to a model. It requires no vector store, RAG,
+LLM or extra Python dependencies. It reports replica counts, controller generation and a
+readiness assessment. `ready` describes control-plane replica convergence, not end-to-end
+application availability. `unknown` indicates unavailable or stale observations.
+`scaled_to_zero` means zero replicas were requested, not proof that all pods have terminated.
+Exit codes: 0 for ready/zero requested; 1 for replica/rollout mismatch; 2 for unknown/configuration errors.
+
+```bash
+uv run --locked rag-ops sre inspect --diagnose
+```
+
+On a replica mismatch only, explicit `--diagnose` uses the existing agent runtime with the
+selected LLM. It sends only the counts, generation and fixed assessment, with no resource
+names, token or raw object. Approve those facts for cloud processing before selecting cloud.
+If model configuration or inference fails, the deterministic observation is preserved.
+Diagnosis is advisory; the mismatch is not proof of a root cause or an incident.
+No mutation tools, scheduling or automatic remediation are enabled.
+
+### SRE delivery sequence
+
+1. Validate the read-only Deployment inspection in an authorized Kubernetes lab.
+2. Add scoped Prometheus telemetry (request-rate, errors, p95 latency, utilization) and
+   compare to the deployment observation; model only on relevant sustained anomalies.
+3. Add incident deduplication and evidence history only once the observation loop needs them.
+4. Evaluate proposed capacity changes against HPA ownership, policy bounds and operator review
+   in a lab; verify results against metrics before considering further authorization.
+5. Extend the same evidence/verifications to traffic management and self-healing. Keep
+   Kubernetes native controllers responsible for normal reconciliation.
+
+This is a delivery sequence, not implemented functionality. The RAG capability stays
+available for independently requested runbook/incident context; absence or failure of that
+capability must not prevent SRE observation or diagnosis.
 
 ## Validate
 

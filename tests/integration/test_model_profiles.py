@@ -5,7 +5,7 @@ import pytest
 from pydantic import ValidationError
 
 from rag_ops_guard.agent.core import TaskStatus
-from rag_ops_guard.app import build_agent, build_knowledge
+from rag_ops_guard.app import build_agent
 from rag_ops_guard.config import Settings
 from tests.fixtures.fakes import FakeObjectStore, FakeVectorStore
 from tests.unit.test_agent_runtime import Lookup
@@ -132,23 +132,26 @@ def test_cloud_requires_explicit_secure_configuration(
 def test_cloud_ingestion_does_not_call_generation_or_local_models(
     monkeypatch: pytest.MonkeyPatch, profiles: None
 ) -> None:
-    from rag_ops_guard.adapters.aws import s3_store, s3_vectors
+    from rag_ops_guard.knowledge import app as knowledge_app
+    from rag_ops_guard.knowledge.config import IngestionSettings, RetrievalSettings
 
     objects = FakeObjectStore()
     vectors = FakeVectorStore()
-    monkeypatch.setattr(s3_store, "S3ObjectStore", lambda *a, **kw: objects)
-    monkeypatch.setattr(s3_vectors, "S3VectorsStore", lambda *a, **kw: vectors)
+    monkeypatch.setattr(knowledge_app, "S3ObjectStore", lambda *a, **kw: objects)
+    monkeypatch.setattr(knowledge_app, "S3VectorsStore", lambda *a, **kw: vectors)
     monkeypatch.setenv("RAG_OPS_LLM_PROVIDER", "cloud")
-    monkeypatch.setenv("RAG_OPS_KNOWLEDGE_ENABLED", "true")
+    monkeypatch.delenv("RAG_OPS_CLOUD_LLM_API_KEY")
     monkeypatch.setenv("RAG_OPS_S3_DOCUMENT_BUCKET", "documents")
     monkeypatch.setenv("RAG_OPS_S3_VECTOR_BUCKET", "vectors")
     monkeypatch.setenv("RAG_OPS_S3_VECTOR_INDEX", "index")
-    with pytest.raises(ValidationError, match="explicit embedding and reranker"):
-        Settings.from_env()
+    with pytest.raises(ValidationError):
+        IngestionSettings.from_env()
     monkeypatch.setenv("RAG_OPS_EMBEDDING_BASE_URL", "https://embedding.test/v1")
     monkeypatch.setenv("RAG_OPS_EMBEDDING_API_KEY", "embedding-test-token")
     monkeypatch.setenv("RAG_OPS_EMBEDDING_DIMENSION", "2")
-    monkeypatch.setenv("RAG_OPS_RERANKER_BASE_URL", "https://reranker.test/v1")
+    monkeypatch.delenv("RAG_OPS_RERANKER_BASE_URL", raising=False)
+    with pytest.raises(ValidationError):
+        RetrievalSettings.from_env()
     calls: list[str] = []
 
     def post(url: str, **kwargs: object) -> httpx.Response:
@@ -168,10 +171,39 @@ def test_cloud_ingestion_does_not_call_generation_or_local_models(
         )
 
     monkeypatch.setattr(httpx, "post", post)
-    knowledge = build_knowledge(Settings.from_env())
-    key = knowledge.keys.raw_key("runbook.md")
-    knowledge.objects.put_text(key, "# Runbook\n\nCheck readiness.")
-    result = knowledge.ingestion.ingest(key)
-    assert result.status == "ingested"
-    assert result.chunks == 1
+    import json
+
+    result = json.loads(
+        knowledge_app.ingest_document(
+            IngestionSettings.from_env(), "runbook.md", "# Runbook\n\nCheck readiness."
+        )
+    )
+    assert result["status"] == "ingested"
+    assert result["chunks"] == 1
     assert calls == ["https://embedding.test/v1/embeddings"]
+
+
+def test_retrieval_does_not_validate_ingestion_or_generation(
+    monkeypatch: pytest.MonkeyPatch, profiles: None
+) -> None:
+    from rag_ops_guard.knowledge import app as knowledge_app
+    from rag_ops_guard.knowledge.config import RetrievalSettings
+
+    objects = FakeObjectStore()
+    vectors = FakeVectorStore()
+    monkeypatch.setattr(knowledge_app, "S3ObjectStore", lambda *a, **kw: objects)
+    monkeypatch.setattr(knowledge_app, "S3VectorsStore", lambda *a, **kw: vectors)
+    for key, value in {
+        "S3_DOCUMENT_BUCKET": "documents",
+        "S3_VECTOR_BUCKET": "vectors",
+        "S3_VECTOR_INDEX": "index",
+        "EMBEDDING_BASE_URL": "https://embedding.test/v1",
+        "RERANKER_BASE_URL": "https://reranker.test/v1",
+        "CHUNK_TOKENS": "invalid",
+        "TOKENIZER_BASE_URL": "invalid",
+        "LLM_PROVIDER": "invalid",
+    }.items():
+        monkeypatch.setenv(f"RAG_OPS_{key}", value)
+    tools = knowledge_app.build_knowledge_tools(RetrievalSettings.from_env())
+    assert len(tools) == 2
+    assert len({tool.name for tool in tools}) == 2

@@ -36,6 +36,9 @@ def test_cli_executes_task_without_knowledge() -> None:
     try:
         env = {k: v for k, v in os.environ.items() if not k.startswith("RAG_OPS_")}
         env["RAG_OPS_LOCAL_LLM_BASE_URL"] = f"http://127.0.0.1:{server.server_port}/v1"
+        env["RAG_OPS_KNOWLEDGE_ENABLED"] = "true"
+        env["RAG_OPS_EMBEDDING_DIMENSION"] = "invalid"
+        env["RAG_OPS_RERANKER_BASE_URL"] = "invalid"
         result = subprocess.run(
             [sys.executable, "-m", "rag_ops_guard.cli", "run", "--json", "check health"],
             env=env,
@@ -62,7 +65,8 @@ def test_importing_app_does_not_load_knowledge_dependencies() -> None:
             sys.executable,
             "-c",
             "import sys; import rag_ops_guard.app; "
-            "assert 'boto3' not in sys.modules and 'yaml' not in sys.modules",
+            "assert 'boto3' not in sys.modules and 'yaml' not in sys.modules; "
+            "assert 'rag_ops_guard.knowledge.app' not in sys.modules",
         ],
         timeout=10,
         check=True,
